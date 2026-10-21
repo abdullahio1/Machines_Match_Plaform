@@ -1,0 +1,7 @@
+azure-cosmos
+openai
+pydantic-settings
+httpx
+pypdf
+streamlit
+pytest
