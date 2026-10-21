@@ -22,7 +22,7 @@ The candidate pool starts from a **Kaggle CV dataset** loaded through an ETL pip
 - Both lenses in one app, open environment, no authentication.
 - Kaggle CV ETL into Cosmos with embeddings.
 - New uploaded CVs added to the `cvs` container.
-- PII redaction with a **local / on-premise LLM** (e.g. Ollama) before any CV text is sent to Azure OpenAI or stored in Cosmos. Raw personal data never leaves the machine running the app.
+- PII redaction with a **local / on-premise LLM** (Microsoft Foundry Local) before any CV text is sent to Azure OpenAI or stored in Cosmos. Raw personal data never leaves the machine running the app.
 
 ### Out of scope for the MVP (moved to later phases)
 
@@ -49,6 +49,14 @@ Three parallel tracks keep people from blocking each other. Assign one person to
 | **B — Backend**  | Cosmos containers, embeddings, vector search, matching API | `matching/`, `clients.py`, `embeddings.py`, `ingestion/store.py`, `llm.py` |
 | **C — Frontend** | Streamlit lenses, UX, demo                                 | `app.py`                                                          |
 
+### Owners
+
+| Milestone                                  | Owner                                       |
+| ------------------------------------------ | ------------------------------------------- |
+| **M0 — Foundation**, **M1 — CV dataset ETL** | Abdllahi                                    |
+| **M2 — Job Seeker lens**                   | Ghazaleh and Nordin (task split to be agreed) |
+| M3, M4, M5                                 | To be decided                               |
+
 ## Architecture (MVP)
 
 ```
@@ -58,7 +66,7 @@ Three parallel tracks keep people from blocking each other. Assign one person to
  │ Uploaded CV/letter ─→ local text extraction (pypdf)│
  │                │                                  │
  │                ▼                                  │
- │   PII redaction: local LLM (Ollama) + regex pass  │   Track A
+ │   PII redaction: Foundry Local LLM + regex pass   │   Track A
  └────────────────┬─────────────────────────────────┘
                   │  only redacted text crosses this line
                   ▼
@@ -101,7 +109,7 @@ Both lenses use the same embedding model (`text-embedding-3-small`, 1536 dimensi
 | M0-5 | Pick the Kaggle CV dataset and check its licence. Candidate: _Resume Dataset_ (~2.4k resumes across 24 categories).                                                                                                           | P0       | A     | DE-02         | Dataset chosen, licence noted in the README.                                      |
 | M0-6 | Define the `CandidateCV` model (id, source `kaggle`/`upload`, category, text, skills, created_at, embedding).                                                                                                                 | P0       | A + B | DE-03         | Model merged; both tracks build against it.                                       |
 | M0-7 | Split `app.py` into two tabs, "Find jobs" and "Find candidates", with placeholder content.                                                                                                                                    | P0       | C     | —             | Two tabs render; the existing job flow still works.                               |
-| M0-8 | Set up the local LLM runtime (Ollama) and pick a small, cheap model for PII redaction (candidates: Qwen2.5 3B/7B, Llama 3.2 3B, Phi-3.5-mini). Add `PII_LLM_BASE_URL` and `PII_LLM_MODEL` to the settings and `.env.example`. | P0       | A     | JS-06, SEC-04 | All 3 members can call the model locally; one sample CV redacts in a few seconds. |
+| M0-8 | Set up Microsoft Foundry Local through `foundry-local-sdk` (runs in-process, no separate server) and pick a small model from its catalog for PII redaction (candidates: `qwen2.5-1.5b`, `qwen2.5-7b`, `phi-3.5-mini`). Add `PII_LLM_MODEL` to the settings and `.env.example`, and `foundry-local-sdk` to `requirements.txt`. Load the model lazily in `clients.py`, never at import time. | P0       | A     | JS-06, SEC-04 | All 3 members can call the model locally; one sample CV redacts in a few seconds. |
 
 ### M1 — CV dataset ETL (Days 1–2)
 
@@ -145,9 +153,9 @@ Both lenses use the same embedding model (`text-embedding-3-small`, 1536 dimensi
 | ID   | Task                                                                                                                                                                                | Priority | Track | Stories | Done when                                                              |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ----- | ------- | ---------------------------------------------------------------------- |
 | M4-1 | End-to-end test of both lenses on a clean checkout with `.env.example`.                                                                                                             | P0       | All   | —       | Each member can run the app from the README.                           |
-| M4-2 | Unit tests: PII redaction (regex pass + a mocked local LLM), Silver cleaning, text-hash ids, WHERE clause builder.                                                                  | P0       | A + B | DE-08   | `pytest` passes without a running Ollama.                              |
+| M4-2 | Unit tests: PII redaction (regex pass + a mocked local LLM), Silver cleaning, text-hash ids, WHERE clause builder.                                                                  | P0       | A + B | DE-08   | `pytest` passes without Foundry Local or a downloaded model.           |
 | M4-3 | User-friendly errors: Cosmos, OpenAI, JobTech or the local LLM down, empty results, unreadable PDF. If the local LLM is down, block the CV upload rather than send unredacted text. | P0       | C     | —       | No raw tracebacks in the UI; unredacted text never leaves the machine. |
-| M4-4 | README: setup, `.env.local`, installing Ollama and pulling the PII model, running the ETL, reset scripts, starting the app.                                                         | P0       | A     | —       | A new member can get started from the README alone.                    |
+| M4-4 | README: setup, `.env.local`, installing Foundry Local and the first-run model download, running the ETL, reset scripts, starting the app.                                                         | P0       | A     | —       | A new member can get started from the README alone.                    |
 | M4-5 | Log match events (lens, query type, number of results, top score, timestamp) to a `match_events` container. This feeds Lens 3 later.                                                | P1       | B     | DE-06   | Events written for each search.                                        |
 
 ### M5 — MVP demo (Day 5)
@@ -218,7 +226,7 @@ Both lenses use the same embedding model (`text-embedding-3-small`, 1536 dimensi
 | No auth means anyone can see every CV in the pool.                             | Opt-in only, PII redacted before storage, demo data only. State this clearly in the presentation.                                                                 |
 | The local LLM misses some PII or alters CV content (small models hallucinate). | Regex safety net after the LLM, output guard with fallback (M1-3c), and a fixed test set of sample CVs to measure recall before the demo.                         |
 | Local LLM throughput: thousands of Kaggle CVs on laptop hardware is slow.      | Use `--limit` during development, parallel requests and a redaction cache (M1-3b); run the full load once, overnight if needed, on the machine with the best GPU. |
-| Not everyone's laptop can run the model at a usable speed.                     | Run Ollama on one machine and point `PII_LLM_BASE_URL` at it over the LAN; keep the model at 3–7B parameters.                                                     |
-| The local LLM is down during a search.                                         | Block the CV upload with a clear message instead of falling back to sending unredacted text (M4-3). Term and ad searches keep working.                            |
+| Not everyone's laptop can run the model at a usable speed.                     | Foundry Local picks the model variant that fits each machine's hardware (CPU, GPU or NPU); on slow laptops set `PII_LLM_MODEL` to a smaller model such as `qwen2.5-1.5b`. |
+| The local model fails to download or load during a search.                     | Block the CV upload with a clear message instead of falling back to sending unredacted text (M4-3). Term and ad searches keep working.                            |
 | Scanned (image-only) PDFs give no text with `pypdf`.                           | Ask for a text-based PDF in the MVP; local OCR is in Phase 2.                                                                                                     |
 | Scope creep on Day 4.                                                          | Only P1 tasks after all P0s are green at the Day 3 checkpoint.                                                                                                    |
