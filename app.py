@@ -5,7 +5,6 @@ Run from the repo root: streamlit run app.py
 
 import html
 import sys
-import tempfile
 from pathlib import Path
 
 import streamlit as st
@@ -39,13 +38,6 @@ REGIONS = [
     "Västerbottens län",
     "Norrbottens län",
 ]
-
-
-def extract_text(uploaded) -> str:
-    with tempfile.NamedTemporaryFile(suffix=".pdf") as tmp:
-        tmp.write(uploaded.getvalue())
-        tmp.flush()
-        return read_cv(tmp.name)
 
 
 def place_of(job: dict) -> str:
@@ -307,7 +299,8 @@ with st.container(border=True, key="upload_panel"):
 if find and uploaded:
     with status_slot.status("Matching your CV…", expanded=True) as status:
         st.write("Reading CV…")
-        cv_text = extract_text(uploaded)
+        # The upload is a file object; a temp file can't be reopened by name on Windows
+        cv_text = read_cv(uploaded)
         if not cv_text:
             status.update(label="Could not read any text from the PDF", state="error")
             st.stop()
