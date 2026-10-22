@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     cosmos_key: SecretStr | None = None
     cosmos_database: str = "jobmatch"
     cosmos_ads_container: str = "ads"
+    cosmos_cvs_container: str = "cvs"
+
+    # --- Databricks SQL warehouse (Gold CVs, read once by etl/load_cvs.py) ---
+    dbck_server_hostname: str | None = None
+    dbck_http_path: str | None = None
+    dbck_access_token: SecretStr | None = None
+    dbck_gold_table: str = "cv_match.gold.candidate_documents"
 
     # --- JobTech APIs ---
     jobsearch_base_url: str = "https://jobsearch.api.jobtechdev.se"
