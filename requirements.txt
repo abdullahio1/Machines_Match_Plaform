@@ -5,5 +5,4 @@ httpx
 pypdf
 streamlit
 pytest
-ollama
 databricks-sql-connector

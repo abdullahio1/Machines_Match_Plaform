@@ -1,15 +1,10 @@
-"""LLM that turns raw CV text into structured CV JSON, plus the text we embed from it.
-
-CV_LLM=local runs Ollama on this machine and is required for real CVs. CV_LLM=foundry sends
-the raw CV text to the Azure chat deployment, so use it only for fake profiles.
-"""
+"""Azure AI Foundry chat model that turns raw CV text into structured CV JSON, plus the text we embed from it."""
 
 import argparse
 import hashlib
 import re
 import time
 
-import ollama
 from pydantic import BaseModel
 
 from machines.clients import openai_client
@@ -84,48 +79,16 @@ def embedding_text(cv: CVExtraction) -> str:
     return text
 
 
-def extract_cv(cv_text: str, llm: str | None = None) -> CandidateCV:
-    llm = llm or get_settings().cv_llm
-    cv = _extract_foundry(cv_text) if llm == "foundry" else _extract_local(cv_text)
-    return CandidateCV(id=cv_id(cv_text), **cv.model_dump())
-
-
-def _messages(cv_text: str) -> list:
-    return [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": cv_text},
-    ]
-
-
-def _extract_local(cv_text: str) -> CVExtraction:
-    response = ollama.chat(
-        model=get_settings().cv_llm_model,
-        messages=_messages(cv_text),
-        # A JSON schema (not just "json") makes Ollama constrain the output to this shape.
-        format=CVExtraction.model_json_schema(),
-        think=False,
-        keep_alive="10m",  # keep the model in memory between CVs
-        options={
-            "temperature": 0,
-            # Ollama silently truncates past num_ctx; prompt + CV + JSON is ~3k tokens.
-            "num_ctx": 4096,
-            "num_predict": 2048,
-        },
-    )
-    if response.done_reason != "stop":
-        raise RuntimeError(
-            f"Local LLM stopped early ({response.done_reason}); output is incomplete"
-        )
-    return CVExtraction.model_validate_json(response.message.content)
-
-
-def _extract_foundry(cv_text: str) -> CVExtraction:
+def extract_cv(cv_text: str) -> CandidateCV:
     # parse() turns the pydantic model into a strict JSON schema for structured output.
     choice = (
         openai_client()
         .chat.completions.parse(
             model=get_settings().chat_deployment,
-            messages=_messages(cv_text),
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": cv_text},
+            ],
             response_format=CVExtraction,
         )
         .choices[0]
@@ -134,23 +97,18 @@ def _extract_foundry(cv_text: str) -> CVExtraction:
         raise RuntimeError(
             f"Foundry LLM returned no complete CV ({choice.finish_reason}); output is incomplete"
         )
-    return choice.message.parsed
+    return CandidateCV(id=cv_id(cv_text), **choice.message.parsed.model_dump())
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Extract a CV into structured JSON")
     parser.add_argument("cv", help="Path to a CV PDF")
-    parser.add_argument(
-        "--llm",
-        choices=["local", "foundry"],
-        help="Override CV_LLM. foundry sends the CV to Azure: fake profiles only.",
-    )
     args = parser.parse_args()
 
     start = time.perf_counter()
-    cv = extract_cv(read_cv(args.cv), args.llm)
+    cv = extract_cv(read_cv(args.cv))
     print(cv.model_dump_json(indent=2))
-    print(f"[{args.llm or get_settings().cv_llm}] {time.perf_counter() - start:.1f}s")
+    print(f"{time.perf_counter() - start:.1f}s")
 
 
 if __name__ == "__main__":
