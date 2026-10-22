@@ -1,8 +1,37 @@
-from machines.local_llm import cv_path
+from machines.local_llm import CVExtraction, Education, Experience, cv_id, embedding_text
 
 
-def test_cv_path_is_stable_text_hash():
+def test_cv_id_is_stable_text_hash():
     text = "Jane Doe\njane@example.com\nData engineer, Python, SQL"
-    assert cv_path(text) == cv_path(text)
-    assert cv_path(text) != cv_path(text + " Azure")
-    assert "jane" not in cv_path(text).lower()
+    assert cv_id(text) == cv_id(text)
+    assert cv_id(text) != cv_id(text + " Azure")
+    assert "jane" not in cv_id(text).lower()
+
+
+def make_cv(**overrides) -> CVExtraction:
+    fields = {
+        "name": "Elsa Romero",
+        "email": "elsa.romero@cvmatch.example",
+        "profile": "ML engineer. Call +46 70 123 45 67 or see www.elsa.dev",
+        "experience": [
+            Experience(
+                title="Junior ML Engineer",
+                company="TML Infotech",
+                period="2019-2021",
+                description="Built models 2019-2021. Reach me at elsa@mail.com or 0701234567",
+            )
+        ],
+        "education": [Education(degree="B.Tech", school="Raja Birsimbal College", period="2019")],
+        "skills": ["Python", "XGBoost"],
+        "languages": ["English"],
+        "projects": [],
+    }
+    return CVExtraction(**(fields | overrides))
+
+
+def test_embedding_text_leaves_out_personal_fields_and_contact_details():
+    text = embedding_text(make_cv())
+    for personal in ["Elsa", "Romero", "@", "+46", "0701234567", "www."]:
+        assert personal not in text
+    for kept in ["Junior ML Engineer", "Built models 2019-2021", "B.Tech", "Python, XGBoost", "English"]:
+        assert kept in text

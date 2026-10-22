@@ -2,7 +2,7 @@
 
 Run from the repo root (so .env.local is found):
 
-    PYTHONPATH=src python -m machines.matching.jobs cv.pdf --region "Stockholms län"
+    PYTHONPATH=src python -m machines.matching.jobs data/cv.pdf --region "Stockholms län"
 """
 
 import argparse
@@ -89,7 +89,7 @@ def run(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Match a CV against job ads")
-    parser.add_argument("cv", nargs="?", default="src/machines/cv.pdf")
+    parser.add_argument("cv", nargs="?", default="data/cv.pdf")
     parser.add_argument("--region", help='Exact taxonomy label, e.g. "Stockholms län"')
     parser.add_argument("--remote", action="store_true", help="Only remote jobs")
     parser.add_argument("--top-k", type=int, default=5)

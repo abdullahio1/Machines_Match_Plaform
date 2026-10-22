@@ -8,6 +8,7 @@ MODULES = [
     "machines.clients",
     "machines.embeddings",
     "machines.llm",
+    "machines.local_llm",
     "machines.ingestion.store",
     "machines.matching.jobs",
 ]
