@@ -11,5 +11,4 @@ def read_cv(pdf_path):
 
         if page_text:
             text += page_text + "\n"
-
     return text.strip()
