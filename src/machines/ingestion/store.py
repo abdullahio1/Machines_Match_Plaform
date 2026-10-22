@@ -1,4 +1,4 @@
-"""Embed job ads and upsert them into the Cosmos `ads` container used by vector_search."""
+"""Embed job ads and CVs and upsert them into Cosmos (`ads` and `cvs`)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from azure.cosmos import ContainerProxy
 
 from machines.clients import cosmos_container
 from machines.config import get_settings
+from machines.cv_llm import CandidateCV, embedding_text
 from machines.embeddings import embed_texts
 from machines.models import JobAd
 
@@ -71,3 +72,15 @@ def upsert_ads(ads: list[JobAd]) -> int:
         container.upsert_item(doc)
 
     return len(unique)
+
+
+def upsert_cvs(cvs: list[CandidateCV], source: str) -> None:
+    """Embed and store CVs, Kaggle (source="kaggle") and uploaded on the platform (source="platform") alike.
+
+    The id is a hash of the CV text, so storing the same CV again overwrites it.
+    """
+    vectors = embed_texts([embedding_text(cv) for cv in cvs])
+    container = cosmos_container(get_settings().cosmos_cvs_container)
+    for cv, vector in zip(cvs, vectors, strict=True):
+        # Name and email are stored with the CV but never part of the embedded text.
+        container.upsert_item(cv.model_dump() | {"source": source, "embedding": vector})
