@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -25,11 +26,23 @@ class Settings(BaseSettings):
     embedding_deployment: str = "text-embedding-3-small"
     embedding_dimensions: int = 1536
 
+    # --- CV structuring LLM ---
+    # "local" (Ollama) for real CVs; "foundry" (chat_deployment) only for fake profiles.
+    cv_llm: Literal["local", "foundry"] = "local"
+    cv_llm_model: str = "qwen3.5:4b"  # Ollama model used when cv_llm="local"
+
     # --- Cosmos DB for NoSQL ---
     cosmos_endpoint: str | None = None
     cosmos_key: SecretStr | None = None
     cosmos_database: str = "jobmatch"
     cosmos_ads_container: str = "ads"
+    cosmos_cvs_container: str = "cvs"
+
+    # --- Databricks SQL warehouse (Gold CVs, read once by etl/load_cvs.py) ---
+    dbck_server_hostname: str | None = None
+    dbck_http_path: str | None = None
+    dbck_access_token: SecretStr | None = None
+    dbck_gold_table: str = "cv_match.gold.candidate_documents"
 
     # --- JobTech APIs ---
     jobsearch_base_url: str = "https://jobsearch.api.jobtechdev.se"
