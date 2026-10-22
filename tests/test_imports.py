@@ -1,0 +1,19 @@
+"""Importing the app's modules must not need credentials or the network (M0-2)."""
+
+import importlib
+
+import pytest
+
+MODULES = [
+    "machines.clients",
+    "machines.embeddings",
+    "machines.llm",
+    "machines.ingestion.store",
+    "machines.matching.jobs",
+]
+
+
+@pytest.mark.parametrize("name", MODULES)
+def test_import_without_settings(name, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)  # no .env.local here
+    importlib.import_module(name)
