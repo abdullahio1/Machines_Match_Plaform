@@ -11,7 +11,9 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 from machines.config import get_settings  # noqa: E402
+from machines.cv_llm import CandidateCV, Education, Experience, embedding_text, extract_cv  # noqa: E402
 from machines.cv_reader import read_cv  # noqa: E402
+from machines.ingestion.store import upsert_cvs  # noqa: E402
 from machines.matching.jobs import match_cv  # noqa: E402
 
 MAX_MATCHES = 1000
@@ -241,6 +243,89 @@ def job_card(job: dict, index: int, show_top_badge: bool) -> None:
         )
 
 
+def _table_rows(items: list, model: type) -> list[dict]:
+    # One blank row when the LLM found nothing, so the table still shows its columns
+    return [item.model_dump() for item in items] or [dict.fromkeys(model.model_fields, "")]
+
+
+def _from_rows(rows: list[dict], model: type, required: str) -> list:
+    """Edited table rows back to models; rows without the required field are dropped."""
+    cleaned = [
+        {k: (v.strip() or None) if isinstance(v, str) else None for k, v in row.items()}
+        for row in rows
+    ]
+    return [model(**row) for row in cleaned if row.get(required)]
+
+
+def _split(text: str, sep: str) -> list[str]:
+    return [part.strip() for part in text.split(sep) if part.strip()]
+
+
+def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool] | None:
+    """Show the extracted CV for the user to check and complete.
+
+    Returns the corrected CV and the candidate-pool opt-in once the user confirms it.
+    """
+    missing = [
+        label
+        for label, value in [
+            ("name", cv.name),
+            ("email", cv.email),
+            ("profile", cv.profile),
+            ("experience", cv.experience),
+            ("education", cv.education),
+            ("skills", cv.skills),
+            ("languages", cv.languages),
+        ]
+        if not value
+    ]
+    with (
+        st.expander("Check your details", icon=":material/fact_check:", expanded=expanded),
+        st.form("review_cv", border=False),
+    ):
+        st.caption("This is what we read from your CV. Correct or add anything that is wrong or missing.")
+        if missing:
+            st.warning(f"Nothing found for: {', '.join(missing)}. Add it below if your CV has it.")
+        name_col, email_col = st.columns(2)
+        name = name_col.text_input("Name", cv.name or "")
+        email = email_col.text_input("Email", cv.email or "")
+        profile = st.text_area("Profile", cv.profile or "", height=100)
+        skills = st.text_input("Skills (comma-separated)", ", ".join(cv.skills))
+        languages = st.text_input("Languages (comma-separated)", ", ".join(cv.languages))
+        st.markdown("**Experience**")
+        experience = st.data_editor(
+            _table_rows(cv.experience, Experience), num_rows="dynamic", width="stretch"
+        )
+        st.markdown("**Education**")
+        education = st.data_editor(
+            _table_rows(cv.education, Education), num_rows="dynamic", width="stretch"
+        )
+        projects = st.text_area("Projects (one per line)", "\n".join(cv.projects), height=100)
+        add_to_pool = st.checkbox(
+            "Add my CV to the candidate pool",
+            help="Employers can then find your CV in the Find candidates tab.",
+            key=f"add_to_pool_{cv.id}",  # unticked again for every new CV
+        )
+        confirmed = st.form_submit_button(
+            "Looks correct, find jobs", type="primary", icon=":material/check:"
+        )
+    if not confirmed:
+        return None
+    corrected = CandidateCV(
+        id=cv.id,
+        pdf=cv.pdf,
+        name=name.strip() or None,
+        email=email.strip() or None,
+        profile=profile.strip() or None,
+        experience=_from_rows(experience, Experience, "title"),
+        education=_from_rows(education, Education, "degree"),
+        skills=_split(skills, ","),
+        languages=_split(languages, ","),
+        projects=_split(projects, "\n"),
+    )
+    return corrected, add_to_pool
+
+
 DEFAULT_REGION = "Hela Sverige"
 
 
@@ -287,28 +372,50 @@ def find_jobs_tab() -> None:
             width="stretch",
             key="find",
         )
-        # Filled after matching, so the progress and the "Done" strip stay inside the panel
+        # Filled later, so the progress, the "Done" strip and the review stay inside the panel
         status_slot = st.empty()
         strip_slot = st.empty()
+        review_slot = st.container()
 
     if find and uploaded:
-        with status_slot.status("Matching your CV…", expanded=True) as status:
-            st.write("Reading CV…")
+        with status_slot.status("Reading your CV…", expanded=True) as status:
             # The upload is a file object; a temp file can't be reopened by name on Windows
             cv_text = read_cv(uploaded)
             if not cv_text:
                 status.update(label="Could not read any text from the PDF", state="error")
                 return  # not st.stop(), which would also blank the other tab
-            st.write("Searching JobTech, embedding new ads and ranking…")
-            st.session_state.result = match_cv(
-                cv_text,
-                region=None if region == DEFAULT_REGION else region,
-                remote_only=remote_only,
-                top_k=MAX_MATCHES,
-                min_score=min_score,
-            )
-            status.update(label="Done", state="complete", expanded=False)
+            st.write("Extracting your details…")
+            st.session_state.cv = extract_cv(cv_text)
+            st.session_state.cv_file = uploaded.file_id
+            st.session_state.pop("result", None)
         status_slot.empty()
+
+    # Only review the CV extracted from the file that is uploaded now
+    cv = st.session_state.get("cv")
+    if uploaded is None or st.session_state.get("cv_file") != uploaded.file_id:
+        cv = None
+    if cv is not None:
+        with review_slot:
+            reviewed = review_cv(cv, expanded=st.session_state.get("result") is None)
+        if reviewed is not None:
+            cv, add_to_pool = reviewed
+            st.session_state.cv = cv
+            with status_slot.status("Matching your CV…", expanded=True) as status:
+                if add_to_pool:
+                    st.write("Adding your CV to the candidate pool…")
+                    upsert_cvs([cv], source="platform")
+                st.write("Searching JobTech, embedding new ads and ranking…")
+                # Only the matching-relevant fields go to Azure, never name or email
+                st.session_state.result = match_cv(
+                    embedding_text(cv),
+                    region=None if region == DEFAULT_REGION else region,
+                    remote_only=remote_only,
+                    top_k=MAX_MATCHES,
+                    min_score=min_score,
+                )
+                status.update(label="Done", state="complete", expanded=False)
+            status_slot.empty()
+            st.rerun()  # redraw with the review collapsed above the results
 
     result = st.session_state.get("result")
     if result is not None:
@@ -316,6 +423,11 @@ def find_jobs_tab() -> None:
             f"<div class='success-strip'>{icon('check', 20)}<span>Done</span>"
             f"<span style='margin-left:auto;color:#9fe9cf;font-weight:600'>"
             f"{len(result.jobs)} matches found</span></div>"
+        )
+    elif cv is not None:
+        strip_slot.html(
+            f"<div class='success-strip'>{icon('check', 20)}<span>CV read</span>"
+            f"<span style='margin-left:auto;font-weight:600'>Check your details below</span></div>"
         )
     elif uploaded is not None:
         strip_slot.html(
