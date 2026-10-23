@@ -8,9 +8,9 @@ from azure.cosmos import ContainerProxy
 
 from machines.clients import cosmos_container
 from machines.config import get_settings
-from machines.cv_llm import CandidateCV, embedding_text
+from machines.cv_llm import embedding_text
 from machines.embeddings import embed_texts
-from machines.models import JobAd
+from machines.models import CandidateCV, JobAd
 
 MAX_EMBED_CHARS = 6000  # keeps us well under the 8191-token limit of text-embedding-3
 DEFAULT_TTL_SECONDS = 14 * 24 * 3600  # ads without a deadline
