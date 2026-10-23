@@ -11,8 +11,8 @@ from databricks import sql
 
 from machines.clients import cosmos_container
 from machines.config import get_settings
-from machines.cv_llm import CandidateCV
 from machines.ingestion.store import upsert_cvs
+from machines.models import CandidateCV
 
 CV_FIELDS = "id, name, email, pdf, profile, experience, education, skills, languages, projects"
 

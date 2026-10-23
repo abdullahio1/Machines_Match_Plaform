@@ -11,12 +11,13 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 from machines.config import get_settings  # noqa: E402
-from machines.cv_llm import CandidateCV, Education, Experience, embedding_text, extract_cv  # noqa: E402
+from machines.cv_llm import embedding_text, extract_cv  # noqa: E402
 from machines.cv_reader import read_cv  # noqa: E402
 from machines.ingestion.store import upsert_cvs  # noqa: E402
 from machines.matching.candidate_agent import assess_candidates  # noqa: E402
 from machines.matching.candidates import match_candidates  # noqa: E402
 from machines.matching.jobs import match_cv  # noqa: E402
+from machines.models import CandidateCV, Education, Experience  # noqa: E402
 
 MAX_MATCHES = 1000
 REGIONS = [
