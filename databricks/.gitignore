@@ -1,0 +1,14 @@
+# Data – never commit the Kaggle file or CVs
+data/
+*.csv
+*.parquet
+
+# Secrets
+.env
+.databricks/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
