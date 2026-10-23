@@ -292,6 +292,11 @@ def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool] | Non
         profile = st.text_area("Profile", cv.profile or "", height=100)
         skills = st.text_input("Skills (comma-separated)", ", ".join(cv.skills))
         languages = st.text_input("Languages (comma-separated)", ", ".join(cv.languages))
+        search_terms = st.text_input(
+            "Job search terms (comma-separated)",
+            ", ".join(cv.search_terms),
+            help="What we search Arbetsförmedlingen for, e.g. job titles.",
+        )
         st.markdown("**Experience**")
         experience = st.data_editor(
             _table_rows(cv.experience, Experience), num_rows="dynamic", width="stretch"
@@ -311,6 +316,9 @@ def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool] | Non
         )
     if not confirmed:
         return None
+    if not _split(search_terms, ","):
+        st.error("Add at least one job search term.")
+        return None
     corrected = CandidateCV(
         id=cv.id,
         pdf=cv.pdf,
@@ -322,6 +330,7 @@ def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool] | Non
         skills=_split(skills, ","),
         languages=_split(languages, ","),
         projects=_split(projects, "\n"),
+        search_terms=_split(search_terms, ","),
     )
     return corrected, add_to_pool
 
@@ -408,6 +417,7 @@ def find_jobs_tab() -> None:
                 # Only the matching-relevant fields go to Azure, never name or email
                 st.session_state.result = match_cv(
                     embedding_text(cv),
+                    cv.search_terms,
                     region=None if region == DEFAULT_REGION else region,
                     remote_only=remote_only,
                     top_k=MAX_MATCHES,
@@ -437,8 +447,12 @@ def find_jobs_tab() -> None:
 
     if result is not None:
         st.html(
-            f"<div class='match-meta'>{icon('search')} Search term "
-            f"<span class='search-pill'>{html.escape(result.search_term)}</span> • "
+            f"<div class='match-meta'>{icon('search')} Search terms "
+            + "".join(
+                f"<span class='search-pill'>{html.escape(term)}</span>"
+                for term in result.search_terms
+            )
+            + " • "
             f"{result.fetched} ads fetched • <span class='new'>{result.stored} new</span> ads stored</div>"
         )
         if not result.jobs:

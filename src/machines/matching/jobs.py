@@ -1,4 +1,4 @@
-"""Job Seeker lens: CV -> search term -> JobTech ads -> Cosmos -> vector search -> top matches.
+"""Job Seeker lens: CV -> CV JSON with search terms -> JobTech ads -> Cosmos -> vector search -> top matches.
 
 Run from the repo root (so .env.local is found):
 
@@ -9,13 +9,14 @@ import argparse
 import asyncio
 from dataclasses import dataclass
 
-from machines import llm
 from machines.config import get_settings
+from machines.cv_llm import embedding_text, extract_cv
 from machines.cv_reader import read_cv
 from machines.ingestion.jobsearch import search_jobs
 from machines.ingestion.store import upsert_ads
 from machines.matching.ranking import filter_by_score, get_match_level, search_top_jobs
 from machines.matching.vector_search import vector_search
+from machines.models import JobAd
 
 
 def retrieve_jobs(
@@ -44,34 +45,47 @@ def retrieve_jobs(
 
 @dataclass
 class MatchResult:
-    search_term: str
+    search_terms: list[str]
     fetched: int
     stored: int
     jobs: list[dict]
 
 
+async def _search_all(
+    search_terms: list[str], region: str | None, remote: bool | None
+) -> list[JobAd]:
+    results = await asyncio.gather(
+        *(search_jobs(term, region=region, remote=remote) for term in search_terms)
+    )
+    # The same ad can come back for several terms
+    return list({ad.id: ad for ads in results for ad in ads}.values())
+
+
 def match_cv(
-    cv_text: str,
+    profile_text: str,
+    search_terms: list[str],
     region: str | None = None,
     remote_only: bool = False,
     top_k: int = 5,
     min_score: float | None = None,
 ) -> MatchResult:
-    search_term = llm.get_search_term(cv_text)
+    """profile_text is embedding_text() of the CV; search_terms are the JobTech queries."""
+    if not search_terms:
+        raise ValueError("at least one search term is needed")
 
     ads = asyncio.run(
-        search_jobs(search_term, region=region, remote=True if remote_only else None)
+        _search_all(search_terms, region, remote=True if remote_only else None)
     )
     stored = upsert_ads(ads)
 
     jobs = retrieve_jobs(
-        cv_text,
+        profile_text,
         region=region,
         remote_only=remote_only,
         min_score=get_settings().min_similarity if min_score is None else min_score,
         top_k=top_k,
     )
-    return MatchResult(search_term, len(ads), stored, jobs)
+    return MatchResult(search_terms, len(ads), stored, jobs)
 
 
 def run(
@@ -80,8 +94,10 @@ def run(
     remote_only: bool = False,
     top_k: int = 5,
 ) -> list[dict]:
-    result = match_cv(read_cv(cv_path), region, remote_only, top_k)
-    print(f"[LLM] search term: {result.search_term!r}")
+    cv = extract_cv(read_cv(cv_path))
+    # Only the matching-relevant fields go to Azure, never name or email
+    result = match_cv(embedding_text(cv), cv.search_terms, region, remote_only, top_k)
+    print(f"[LLM] search terms: {result.search_terms!r}")
     print(f"[JobTech] fetched {result.fetched} ads")
     print(f"[Cosmos] embedded and stored {result.stored} new ads")
     return result.jobs
