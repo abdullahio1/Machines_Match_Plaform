@@ -1,0 +1,50 @@
+"""Employer lens: job ad / requirements text -> embedding -> vector search over Cosmos `cvs` -> top 50
+-> AI agent (candidate_agent) scores and re-ranks them.
+
+Run from the repo root (so .env.local is found):
+
+    PYTHONPATH=src python -m machines.matching.candidates "Python SQL Azure data engineer"
+"""
+
+import argparse
+
+from machines.ingestion.store import MAX_EMBED_CHARS
+from machines.matching.candidate_agent import assess_candidates
+from machines.matching.ranking import filter_by_score, get_match_level, search_top_jobs
+from machines.matching.vector_search_cvs import vector_search_cvs
+
+
+def match_candidates(query_text: str, top_k: int = 50, min_score: float = 0.0) -> list[dict]:
+    """Best-matching CVs for an ad or search term, anonymised (no name, email or pdf)."""
+    if not query_text.strip():
+        raise ValueError("a job ad or search term is needed")
+
+    # Ads and requirement texts hold no candidate data, so they go straight to Azure
+    candidates = vector_search_cvs(query_text[:MAX_EMBED_CHARS], top_k=top_k)
+    ranked = search_top_jobs(filter_by_score(candidates, min_score=min_score), top_k=top_k)
+    for candidate in ranked:
+        candidate["match_level"] = get_match_level(candidate["score"])
+    return ranked
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Find candidates for a job ad or search term")
+    parser.add_argument("query", help="Job ad text or search term")
+    parser.add_argument("--top-k", type=int, default=50)
+    args = parser.parse_args()
+
+    candidates = assess_candidates(args.query, match_candidates(args.query, top_k=args.top_k))
+    if not candidates:
+        print("No matching candidates found.")
+    for i, candidate in enumerate(candidates, 1):
+        titles = ", ".join(job["title"] for job in candidate.get("experience") or [])
+        print(f"\n{i}. Candidate {i} ({candidate.get('source')})")
+        print(f"   AI fit {candidate['ai_score']}/100 · similarity {candidate['score']:.3f}")
+        print(f"   {candidate.get('ai_summary', '-')}")
+        print(f"   Roles: {titles or '-'}")
+        print(f"   Meets: {', '.join(candidate.get('matched') or []) or '-'}")
+        print(f"   Missing: {', '.join(candidate.get('missing') or []) or '-'}")
+
+
+if __name__ == "__main__":
+    main()
