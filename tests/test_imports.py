@@ -10,6 +10,7 @@ MODULES = [
     "machines.llm",
     "machines.cv_llm",
     "machines.etl.load_cvs",
+    "machines.ingestion.reset_container",
     "machines.ingestion.store",
     "machines.matching.jobs",
 ]
