@@ -14,6 +14,8 @@ from machines.config import get_settings  # noqa: E402
 from machines.cv_llm import CandidateCV, Education, Experience, embedding_text, extract_cv  # noqa: E402
 from machines.cv_reader import read_cv  # noqa: E402
 from machines.ingestion.store import upsert_cvs  # noqa: E402
+from machines.matching.candidate_agent import assess_candidates  # noqa: E402
+from machines.matching.candidates import match_candidates  # noqa: E402
 from machines.matching.jobs import match_cv  # noqa: E402
 
 MAX_MATCHES = 1000
@@ -104,16 +106,22 @@ h1 { font-size: clamp(2rem, 3vw, 2.8rem) !important; font-weight: 820 !important
 h2 { font-size: 1.55rem !important; font-weight: 780 !important; letter-spacing: -.025em; }
 [data-testid="stCaptionContainer"], [data-testid="stFileUploader"] small { color: #aab9d2 !important; }
 /* Real Streamlit panel: widgets live inside this container, so the panel stays intact. */
-.st-key-upload_panel {
+.st-key-upload_panel, .st-key-upload_panel_candidates {
   background: linear-gradient(135deg, rgba(15, 32, 59, .96), rgba(13, 24, 47, .96));
   border: 1px solid #2b456c; border-radius: 18px; padding: 1.1rem 1.25rem 1rem;
   margin: 1.2rem 0 1.1rem;
 }
-.st-key-upload_panel [data-testid="stFileUploader"] section {
+.st-key-upload_panel [data-testid="stFileUploader"] section,
+.st-key-upload_panel_candidates [data-testid="stFileUploader"] section {
   background: rgba(7, 20, 40, .62); border: 1px dashed #3b5a85; border-radius: 13px;
   padding: .75rem 1rem; min-height: 94px;
 }
-.st-key-upload_panel [data-testid="stFileUploaderDropzoneInstructions"] { color: #c6d5ed; }
+.st-key-upload_panel_candidates [data-testid="stTextAreaRootElement"],
+.st-key-upload_panel_candidates textarea {
+  background: rgba(7, 20, 40, .62) !important; color: #eef3ff !important; border-color: #3b5a85 !important;
+}
+.st-key-upload_panel [data-testid="stFileUploaderDropzoneInstructions"],
+.st-key-upload_panel_candidates [data-testid="stFileUploaderDropzoneInstructions"] { color: #c6d5ed; }
 .st-key-upload_panel [data-testid="stFileUploader"] section > button { border-radius: 9px; }
 .stButton > button, .stLinkButton > a, [data-testid="stPopover"] > button {
   border-radius: 11px; border: 1px solid #355078; color: #edf4ff;
@@ -490,12 +498,164 @@ def find_jobs_tab() -> None:
         )
 
 
-def find_candidates_tab() -> None:
-    # Placeholder until the Employer lens is built (M3-1 to M3-4)
-    st.info(
-        "Candidate search is coming soon: search by term or paste a job ad to find matching CVs.",
-        icon=":material/group:",
+MAX_CANDIDATES = 50
+SHOW_TOP = [5, 10, 20, 50]
+
+
+def _candidate_label(index: int) -> str:
+    # Anonymous label; the real name stays hidden until the employer accepts (M3-8)
+    return f"Candidate {index + 1}"
+
+
+def ai_level(ai_score: int | None) -> str:
+    if ai_score is None:
+        return "Not assessed"
+    if ai_score >= 75:
+        return "Strong match"
+    if ai_score >= 50:
+        return "Good match"
+    return "Weak match"
+
+
+@st.dialog("Candidate CV", width="large")
+def show_candidate_cv(candidate: dict, index: int) -> None:
+    st.subheader(_candidate_label(index))
+    st.caption(
+        f"AI fit {candidate.get('ai_score', '–')}/100 · similarity {candidate['score']:.2f} · "
+        f"{'Kaggle dataset' if candidate.get('source') == 'kaggle' else 'Uploaded on the platform'}"
     )
+    if candidate.get("ai_summary"):
+        st.markdown(candidate["ai_summary"])
+    meets_col, missing_col = st.columns(2)
+    if candidate.get("matched"):
+        meets_col.markdown("**Meets**  \n" + "  \n".join(f"✅ {m}" for m in candidate["matched"]))
+    if candidate.get("missing"):
+        missing_col.markdown("**Missing**  \n" + "  \n".join(f"❌ {m}" for m in candidate["missing"]))
+    with st.container(height=420, border=True):
+        if candidate.get("profile"):
+            st.markdown(f"**Profile**  \n{candidate['profile']}")
+        if candidate.get("experience"):
+            st.markdown("**Experience**")
+            for job in candidate["experience"]:
+                meta = " · ".join(p for p in (job.get("company"), job.get("period")) if p)
+                st.markdown(f"- **{job['title']}**" + (f" — {meta}" if meta else ""))
+                if job.get("description"):
+                    st.caption(job["description"])
+        if candidate.get("education"):
+            st.markdown("**Education**")
+            for edu in candidate["education"]:
+                meta = " · ".join(p for p in (edu.get("school"), edu.get("period")) if p)
+                st.markdown(f"- {edu['degree']}" + (f" — {meta}" if meta else ""))
+        for label, field in [("Skills", "skills"), ("Languages", "languages")]:
+            if candidate.get(field):
+                st.markdown(f"**{label}**  \n{', '.join(candidate[field])}")
+        if candidate.get("projects"):
+            st.markdown("**Projects**")
+            for project in candidate["projects"]:
+                st.markdown(f"- {project}")
+
+
+def candidate_card(candidate: dict, index: int) -> None:
+    ai_score = candidate.get("ai_score")
+    fit = (ai_score or 0) / 100
+    level = ai_level(ai_score)
+    color = LEVEL_COLORS.get(level, "#8ea0bd")
+    label = _candidate_label(index)
+    roles = ", ".join(job["title"] for job in candidate.get("experience") or []) or "No roles listed"
+    summary = candidate.get("ai_summary") or ", ".join((candidate.get("skills") or [])[:8])
+    source = "Kaggle" if candidate.get("source") == "kaggle" else "Uploaded"
+
+    with st.container(border=True, key=f"card_cand_{candidate['id']}"):
+        st.html(
+            f"""
+            <div class='card-head'>
+              <div><div class='card-title'>{label}</div></div>
+              <div class='logo' style='background:{LOGO_COLORS[index % len(LOGO_COLORS)]}'>{index + 1}</div>
+            </div>
+            <div class='card-meta'><span>{icon("building")}{html.escape(roles)}</span></div>
+            <div class='card-meta'><span>{html.escape(summary)}</span></div>
+            <div class='card-meta'><span class='search-pill' style='margin:0'>{source}</span>
+              <span>Similarity {candidate['score']:.2f}</span></div>
+            <div class='score-row' style='color:{color}'>
+              <span>{html.escape(level)}</span><span>AI fit {ai_score if ai_score is not None else '–'}/100</span>
+            </div>
+            <div class='score-bar'><div style='width:{fit:.0%};background:{color}'></div></div>
+            """
+        )
+        if st.button(
+            "View CV",
+            key=f"cv_{candidate['id']}",
+            icon=":material/description:",
+            width="stretch",
+        ):
+            show_candidate_cv(candidate, index)
+
+
+def find_candidates_tab() -> None:
+    with st.container(border=True, key="upload_panel_candidates"):
+        st.html(f"<div class='panel-label'>{icon('file', 18)}Job ad or requirements</div>")
+        ad_text = st.text_area(
+            "Job ad",
+            height=200,
+            placeholder="Paste your job ad or describe the role, e.g. 'Data engineer with Python, SQL and Azure'.",
+            label_visibility="collapsed",
+            key="ad_text",
+        )
+        ad_pdf = st.file_uploader(
+            "Or upload the job ad as a PDF (any text above is added to it)",
+            type=["pdf"],
+            key="ad_pdf",
+        )
+        find = st.button(
+            "Find candidates",
+            type="primary",
+            icon=":material/search:",
+            disabled=not ad_text.strip() and ad_pdf is None,
+            key="find_candidates",
+        )
+        status_slot = st.empty()
+
+    if find:
+        with status_slot.status("Searching the candidate pool…", expanded=True) as status:
+            pdf_text = read_cv(ad_pdf) if ad_pdf else ""
+            if ad_pdf and not pdf_text and not ad_text.strip():
+                status.update(label="Could not read any text from the PDF", state="error")
+                return
+            # Job ads hold no candidate data, so the text goes straight to Azure
+            query = "\n\n".join(t for t in (pdf_text, ad_text.strip()) if t)
+            candidates = match_candidates(query, top_k=MAX_CANDIDATES)
+            if candidates:
+                st.write(f"AI is reading the top {len(candidates)} CVs against your ad…")
+                candidates = assess_candidates(query, candidates)
+            st.session_state.candidates = candidates
+            status.update(label="Done", state="complete", expanded=False)
+
+    candidates = st.session_state.get("candidates")
+    if candidates is None:
+        st.markdown(
+            "<div style='margin-top:1rem;color:#8295b5;font-size:.94rem'>The best-matching candidates will appear here once you paste or upload a job ad and select <b>Find candidates</b>.</div>",
+            unsafe_allow_html=True,
+        )
+        return
+    if not candidates:
+        st.info("No matching candidates found. Try describing the role in more detail.")
+        return
+
+    head, top_col = st.columns([5, 2.2], vertical_alignment="center")
+    head.html(
+        f"<div class='matches-head'>{icon('cards', 26)}{len(candidates)} candidates</div>"
+    )
+    show_top = top_col.segmented_control(
+        "Show top", SHOW_TOP, default=10, key="show_top", width="stretch"
+    ) or 10
+    shown = candidates[:show_top]
+    for start in range(0, len(shown), 4):
+        cols = st.columns(4, gap="medium")
+        for col, (index, candidate) in zip(
+            cols, enumerate(shown[start : start + 4], start=start)
+        ):
+            with col:
+                candidate_card(candidate, index)
 
 
 st.set_page_config(page_title="Job Match", page_icon="💼", layout="wide")

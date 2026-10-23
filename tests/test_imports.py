@@ -12,6 +12,9 @@ MODULES = [
     "machines.ingestion.reset_container",
     "machines.ingestion.store",
     "machines.matching.jobs",
+    "machines.matching.candidates",
+    "machines.matching.vector_search_cvs",
+    "machines.matching.candidate_agent",
 ]
 
 
