@@ -25,13 +25,14 @@ def make_cv(**overrides) -> CVExtraction:
         "skills": ["Python", "XGBoost"],
         "languages": ["English"],
         "projects": [],
+        "search_terms": ["maskininlärningsingenjör"],
     }
     return CVExtraction(**(fields | overrides))
 
 
 def test_embedding_text_leaves_out_personal_fields_and_contact_details():
     text = embedding_text(make_cv())
-    for personal in ["Elsa", "Romero", "@", "+46", "0701234567", "www."]:
+    for personal in ["Elsa", "Romero", "@", "+46", "0701234567", "www.", "maskininlärningsingenjör"]:
         assert personal not in text
     for kept in ["Junior ML Engineer", "Built models 2019-2021", "B.Tech", "Python, XGBoost", "English"]:
         assert kept in text
