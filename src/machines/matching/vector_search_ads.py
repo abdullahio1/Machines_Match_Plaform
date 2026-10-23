@@ -1,10 +1,14 @@
+"""Job Seeker lens: vector search over the `ads` container. The CV search is in vector_search_cvs.py."""
+
 from machines.clients import cosmos_container
 from machines.config import get_settings
 from machines.embeddings import embed_texts
 
 
-def vector_search(candidate_text, top_k=20, region=None, remote_only=False):
-    query_embedding = embed_texts([candidate_text])[0]
+def vector_search_ads(
+    query_text: str, top_k: int = 20, region: str | None = None, remote_only: bool = False
+) -> list[dict]:
+    query_embedding = embed_texts([query_text])[0]
 
     parameters = [{"name": "@embedding", "value": query_embedding}]
 
