@@ -11,8 +11,8 @@ from databricks import sql
 
 from machines.clients import cosmos_container
 from machines.config import get_settings
-from machines.embeddings import embed_texts
-from machines.local_llm import CandidateCV, embedding_text
+from machines.cv_llm import CandidateCV
+from machines.ingestion.store import upsert_cvs
 
 CV_FIELDS = "id, name, email, pdf, profile, experience, education, skills, languages, projects"
 
@@ -47,13 +47,8 @@ def load_cvs(cvs: list[CandidateCV]) -> int:
         )
     )
     new = [cv for cv in cvs if cv.id not in existing]
-    if not new:
-        return 0
-
-    # Name and email are stored with the CV but never part of the embedded text.
-    vectors = embed_texts([embedding_text(cv) for cv in new])
-    for cv, vector in zip(new, vectors, strict=True):
-        container.upsert_item(cv.model_dump() | {"source": "kaggle", "embedding": vector})
+    if new:
+        upsert_cvs(new, source="kaggle")
     return len(new)
 
 

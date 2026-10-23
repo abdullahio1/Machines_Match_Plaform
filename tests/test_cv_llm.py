@@ -1,4 +1,4 @@
-from machines.local_llm import CVExtraction, Education, Experience, cv_id, embedding_text
+from machines.cv_llm import CVExtraction, Education, Experience, cv_id, embedding_text
 
 
 def test_cv_id_is_stable_text_hash():

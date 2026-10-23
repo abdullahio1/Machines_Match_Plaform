@@ -11,7 +11,9 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 from machines.config import get_settings  # noqa: E402
+from machines.cv_llm import CandidateCV, Education, Experience, embedding_text, extract_cv  # noqa: E402
 from machines.cv_reader import read_cv  # noqa: E402
+from machines.ingestion.store import upsert_cvs  # noqa: E402
 from machines.matching.jobs import match_cv  # noqa: E402
 
 MAX_MATCHES = 1000
@@ -131,6 +133,9 @@ h2 { font-size: 1.55rem !important; font-weight: 780 !important; letter-spacing:
 [data-testid="stProgress"] > div { background: #293750; border-radius: 999px; height: 8px; }
 [data-testid="stProgress"] > div > div { background: linear-gradient(90deg, #11dda5, #27c9d5); border-radius: 999px; }
 [data-testid="stAlert"] { border-radius: 12px; }
+[role="tablist"] [data-testid="stTab"] { color: #9fb0cc; font-weight: 650; }
+[role="tablist"] [data-testid="stTab"][aria-selected="true"] { color: #eef3ff; }
+[role="tablist"] [data-testid="stTab"][data-selected] .react-aria-SelectionIndicator { background-color: #82b4ff; }
 /* Card widths are controlled by the grid columns; never use a horizontal flex row here. */
 [class*="st-key-card_"] {
   background: linear-gradient(150deg, rgba(15, 31, 56, .98), rgba(8, 19, 37, .98));
@@ -238,132 +243,262 @@ def job_card(job: dict, index: int, show_top_badge: bool) -> None:
         )
 
 
-st.set_page_config(page_title="CV Job Match", page_icon="💼", layout="wide")
-st.markdown(APP_CSS, unsafe_allow_html=True)
-st.markdown(
-    "<h1>💼 CV <span class='title-accent'>Job Match</span></h1>",
-    unsafe_allow_html=True,
-)
-st.markdown(
-    "<p style='color:#b6c5dd;margin-top:-.6rem;font-size:1.02rem'>Upload your CV and get matching jobs from Arbetsförmedlingen (JobTech).</p>",
-    unsafe_allow_html=True,
-)
+def _table_rows(items: list, model: type) -> list[dict]:
+    # One blank row when the LLM found nothing, so the table still shows its columns
+    return [item.model_dump() for item in items] or [dict.fromkeys(model.model_fields, "")]
+
+
+def _from_rows(rows: list[dict], model: type, required: str) -> list:
+    """Edited table rows back to models; rows without the required field are dropped."""
+    cleaned = [
+        {k: (v.strip() or None) if isinstance(v, str) else None for k, v in row.items()}
+        for row in rows
+    ]
+    return [model(**row) for row in cleaned if row.get(required)]
+
+
+def _split(text: str, sep: str) -> list[str]:
+    return [part.strip() for part in text.split(sep) if part.strip()]
+
+
+def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool] | None:
+    """Show the extracted CV for the user to check and complete.
+
+    Returns the corrected CV and the candidate-pool opt-in once the user confirms it.
+    """
+    missing = [
+        label
+        for label, value in [
+            ("name", cv.name),
+            ("email", cv.email),
+            ("profile", cv.profile),
+            ("experience", cv.experience),
+            ("education", cv.education),
+            ("skills", cv.skills),
+            ("languages", cv.languages),
+        ]
+        if not value
+    ]
+    with (
+        st.expander("Check your details", icon=":material/fact_check:", expanded=expanded),
+        st.form("review_cv", border=False),
+    ):
+        st.caption("This is what we read from your CV. Correct or add anything that is wrong or missing.")
+        if missing:
+            st.warning(f"Nothing found for: {', '.join(missing)}. Add it below if your CV has it.")
+        name_col, email_col = st.columns(2)
+        name = name_col.text_input("Name", cv.name or "")
+        email = email_col.text_input("Email", cv.email or "")
+        profile = st.text_area("Profile", cv.profile or "", height=100)
+        skills = st.text_input("Skills (comma-separated)", ", ".join(cv.skills))
+        languages = st.text_input("Languages (comma-separated)", ", ".join(cv.languages))
+        st.markdown("**Experience**")
+        experience = st.data_editor(
+            _table_rows(cv.experience, Experience), num_rows="dynamic", width="stretch"
+        )
+        st.markdown("**Education**")
+        education = st.data_editor(
+            _table_rows(cv.education, Education), num_rows="dynamic", width="stretch"
+        )
+        projects = st.text_area("Projects (one per line)", "\n".join(cv.projects), height=100)
+        add_to_pool = st.checkbox(
+            "Add my CV to the candidate pool",
+            help="Employers can then find your CV in the Find candidates tab.",
+            key=f"add_to_pool_{cv.id}",  # unticked again for every new CV
+        )
+        confirmed = st.form_submit_button(
+            "Looks correct, find jobs", type="primary", icon=":material/check:"
+        )
+    if not confirmed:
+        return None
+    corrected = CandidateCV(
+        id=cv.id,
+        pdf=cv.pdf,
+        name=name.strip() or None,
+        email=email.strip() or None,
+        profile=profile.strip() or None,
+        experience=_from_rows(experience, Experience, "title"),
+        education=_from_rows(education, Education, "degree"),
+        skills=_split(skills, ","),
+        languages=_split(languages, ","),
+        projects=_split(projects, "\n"),
+    )
+    return corrected, add_to_pool
+
 
 DEFAULT_REGION = "Hela Sverige"
-DEFAULT_MIN_SCORE = get_settings().min_similarity
-active_filters = sum(
-    [
-        st.session_state.get("region", DEFAULT_REGION) != DEFAULT_REGION,
-        st.session_state.get("min_score", DEFAULT_MIN_SCORE) != DEFAULT_MIN_SCORE,
-        st.session_state.get("remote_only", False),
-    ]
+
+
+def find_jobs_tab() -> None:
+    default_min_score = get_settings().min_similarity
+    active_filters = sum(
+        [
+            st.session_state.get("region", DEFAULT_REGION) != DEFAULT_REGION,
+            st.session_state.get("min_score", default_min_score) != default_min_score,
+            st.session_state.get("remote_only", False),
+        ]
+    )
+
+    with st.container(border=True, key="upload_panel"):
+        st.html(f"<div class='panel-label'>{icon('file', 18)}CV (PDF)</div>")
+        cv_col, filters_col, find_col = st.columns(
+            [5.8, 1.25, 1.25], vertical_alignment="bottom", gap="medium"
+        )
+        uploaded = cv_col.file_uploader(
+            "Choose a PDF", type=["pdf"], label_visibility="collapsed"
+        )
+        with filters_col.popover(
+            f"Filters ({active_filters})" if active_filters else "Filters",
+            icon=":material/tune:",
+            key="filters",
+            width="stretch",
+        ):
+            region = st.selectbox("Region", [DEFAULT_REGION, *REGIONS], key="region")
+            min_score = st.slider(
+                "Minimum match score",
+                0.30,
+                0.80,
+                default_min_score,
+                0.01,
+                help="Weak ≥ 0.35 · Good ≥ 0.50 · Strong ≥ 0.60",
+                key="min_score",
+            )
+            remote_only = st.checkbox("Remote only", key="remote_only")
+        find = find_col.button(
+            "Find jobs",
+            type="primary",
+            icon=":material/search:",
+            disabled=uploaded is None,
+            width="stretch",
+            key="find",
+        )
+        # Filled later, so the progress, the "Done" strip and the review stay inside the panel
+        status_slot = st.empty()
+        strip_slot = st.empty()
+        review_slot = st.container()
+
+    if find and uploaded:
+        with status_slot.status("Reading your CV…", expanded=True) as status:
+            # The upload is a file object; a temp file can't be reopened by name on Windows
+            cv_text = read_cv(uploaded)
+            if not cv_text:
+                status.update(label="Could not read any text from the PDF", state="error")
+                return  # not st.stop(), which would also blank the other tab
+            st.write("Extracting your details…")
+            st.session_state.cv = extract_cv(cv_text)
+            st.session_state.cv_file = uploaded.file_id
+            st.session_state.pop("result", None)
+        status_slot.empty()
+
+    # Only review the CV extracted from the file that is uploaded now
+    cv = st.session_state.get("cv")
+    if uploaded is None or st.session_state.get("cv_file") != uploaded.file_id:
+        cv = None
+    if cv is not None:
+        with review_slot:
+            reviewed = review_cv(cv, expanded=st.session_state.get("result") is None)
+        if reviewed is not None:
+            cv, add_to_pool = reviewed
+            st.session_state.cv = cv
+            with status_slot.status("Matching your CV…", expanded=True) as status:
+                if add_to_pool:
+                    st.write("Adding your CV to the candidate pool…")
+                    upsert_cvs([cv], source="platform")
+                st.write("Searching JobTech, embedding new ads and ranking…")
+                # Only the matching-relevant fields go to Azure, never name or email
+                st.session_state.result = match_cv(
+                    embedding_text(cv),
+                    region=None if region == DEFAULT_REGION else region,
+                    remote_only=remote_only,
+                    top_k=MAX_MATCHES,
+                    min_score=min_score,
+                )
+                status.update(label="Done", state="complete", expanded=False)
+            status_slot.empty()
+            st.rerun()  # redraw with the review collapsed above the results
+
+    result = st.session_state.get("result")
+    if result is not None:
+        strip_slot.html(
+            f"<div class='success-strip'>{icon('check', 20)}<span>Done</span>"
+            f"<span style='margin-left:auto;color:#9fe9cf;font-weight:600'>"
+            f"{len(result.jobs)} matches found</span></div>"
+        )
+    elif cv is not None:
+        strip_slot.html(
+            f"<div class='success-strip'>{icon('check', 20)}<span>CV read</span>"
+            f"<span style='margin-left:auto;font-weight:600'>Check your details below</span></div>"
+        )
+    elif uploaded is not None:
+        strip_slot.html(
+            f"<div class='success-strip'>{icon('file', 18)}<span>{html.escape(uploaded.name)}</span>"
+            f"<span style='margin-left:auto;font-weight:600'>Ready to match</span></div>"
+        )
+
+    if result is not None:
+        st.html(
+            f"<div class='match-meta'>{icon('search')} Search term "
+            f"<span class='search-pill'>{html.escape(result.search_term)}</span> • "
+            f"{result.fetched} ads fetched • <span class='new'>{result.stored} new</span> ads stored</div>"
+        )
+        if not result.jobs:
+            st.info(
+                "No matching jobs found. Try a lower minimum score, another region, or turn off the remote filter."
+            )
+        else:
+            head, sort_col = st.columns([5, 1.7], vertical_alignment="center")
+            head.html(
+                f"<div class='matches-head'>{icon('cards', 26)}{len(result.jobs)} matches</div>"
+            )
+            sort_by = sort_col.selectbox(
+                "Sort jobs",
+                ["Best match", "Lowest match"],
+                format_func=lambda option: f"Sort by: {option}",
+                label_visibility="collapsed",
+            )
+            jobs = sorted(
+                result.jobs,
+                key=lambda item: item.get("score", 0),
+                reverse=sort_by == "Best match",
+            )
+            # Four equal-width cards per row. This prevents Streamlit's horizontal flex layout from shrinking cards.
+            for start in range(0, len(jobs), 4):
+                cols = st.columns(4, gap="medium")
+                for col, (index, job) in zip(
+                    cols, enumerate(jobs[start : start + 4], start=start)
+                ):
+                    with col:
+                        job_card(job, index, show_top_badge=sort_by == "Best match")
+    else:
+        st.markdown(
+            "<div style='margin-top:1rem;color:#8295b5;font-size:.94rem'>Your best matches will appear here once you upload a CV and select <b>Find jobs</b>.</div>",
+            unsafe_allow_html=True,
+        )
+
+
+def find_candidates_tab() -> None:
+    # Placeholder until the Employer lens is built (M3-1 to M3-4)
+    st.info(
+        "Candidate search is coming soon: search by term or paste a job ad to find matching CVs.",
+        icon=":material/group:",
+    )
+
+
+st.set_page_config(page_title="Job Match", page_icon="💼", layout="wide")
+st.markdown(APP_CSS, unsafe_allow_html=True)
+st.markdown(
+    "<h1>💼 <span class='title-accent'>Job Match</span></h1>",
+    unsafe_allow_html=True,
+)
+st.markdown(
+    "<p style='color:#b6c5dd;margin-top:-.6rem;font-size:1.02rem'>Find jobs from Arbetsförmedlingen (JobTech) with your CV, or find candidates for a role.</p>",
+    unsafe_allow_html=True,
 )
 
-with st.container(border=True, key="upload_panel"):
-    st.html(f"<div class='panel-label'>{icon('file', 18)}CV (PDF)</div>")
-    cv_col, filters_col, find_col = st.columns(
-        [5.8, 1.25, 1.25], vertical_alignment="bottom", gap="medium"
-    )
-    uploaded = cv_col.file_uploader(
-        "Choose a PDF", type=["pdf"], label_visibility="collapsed"
-    )
-    with filters_col.popover(
-        f"Filters ({active_filters})" if active_filters else "Filters",
-        icon=":material/tune:",
-        key="filters",
-        width="stretch",
-    ):
-        region = st.selectbox("Region", [DEFAULT_REGION, *REGIONS], key="region")
-        min_score = st.slider(
-            "Minimum match score",
-            0.30,
-            0.80,
-            DEFAULT_MIN_SCORE,
-            0.01,
-            help="Weak ≥ 0.35 · Good ≥ 0.50 · Strong ≥ 0.60",
-            key="min_score",
-        )
-        remote_only = st.checkbox("Remote only", key="remote_only")
-    find = find_col.button(
-        "Find jobs",
-        type="primary",
-        icon=":material/search:",
-        disabled=uploaded is None,
-        width="stretch",
-        key="find",
-    )
-    # Filled after matching, so the progress and the "Done" strip stay inside the panel
-    status_slot = st.empty()
-    strip_slot = st.empty()
-
-if find and uploaded:
-    with status_slot.status("Matching your CV…", expanded=True) as status:
-        st.write("Reading CV…")
-        # The upload is a file object; a temp file can't be reopened by name on Windows
-        cv_text = read_cv(uploaded)
-        if not cv_text:
-            status.update(label="Could not read any text from the PDF", state="error")
-            st.stop()
-        st.write("Searching JobTech, embedding new ads and ranking…")
-        st.session_state.result = match_cv(
-            cv_text,
-            region=None if region == DEFAULT_REGION else region,
-            remote_only=remote_only,
-            top_k=MAX_MATCHES,
-            min_score=min_score,
-        )
-        status.update(label="Done", state="complete", expanded=False)
-    status_slot.empty()
-
-result = st.session_state.get("result")
-if result is not None:
-    strip_slot.html(
-        f"<div class='success-strip'>{icon('check', 20)}<span>Done</span>"
-        f"<span style='margin-left:auto;color:#9fe9cf;font-weight:600'>"
-        f"{len(result.jobs)} matches found</span></div>"
-    )
-elif uploaded is not None:
-    strip_slot.html(
-        f"<div class='success-strip'>{icon('file', 18)}<span>{html.escape(uploaded.name)}</span>"
-        f"<span style='margin-left:auto;font-weight:600'>Ready to match</span></div>"
-    )
-
-if result is not None:
-    st.html(
-        f"<div class='match-meta'>{icon('search')} Search term "
-        f"<span class='search-pill'>{html.escape(result.search_term)}</span> • "
-        f"{result.fetched} ads fetched • <span class='new'>{result.stored} new</span> ads stored</div>"
-    )
-    if not result.jobs:
-        st.info(
-            "No matching jobs found. Try a lower minimum score, another region, or turn off the remote filter."
-        )
-    else:
-        head, sort_col = st.columns([5, 1.7], vertical_alignment="center")
-        head.html(
-            f"<div class='matches-head'>{icon('cards', 26)}{len(result.jobs)} matches</div>"
-        )
-        sort_by = sort_col.selectbox(
-            "Sort jobs",
-            ["Best match", "Lowest match"],
-            format_func=lambda option: f"Sort by: {option}",
-            label_visibility="collapsed",
-        )
-        jobs = sorted(
-            result.jobs,
-            key=lambda item: item.get("score", 0),
-            reverse=sort_by == "Best match",
-        )
-        # Four equal-width cards per row. This prevents Streamlit's horizontal flex layout from shrinking cards.
-        for start in range(0, len(jobs), 4):
-            cols = st.columns(4, gap="medium")
-            for col, (index, job) in zip(
-                cols, enumerate(jobs[start : start + 4], start=start)
-            ):
-                with col:
-                    job_card(job, index, show_top_badge=sort_by == "Best match")
-else:
-    st.markdown(
-        "<div style='margin-top:1rem;color:#8295b5;font-size:.94rem'>Your best matches will appear here once you upload a CV and select <b>Find jobs</b>.</div>",
-        unsafe_allow_html=True,
-    )
+jobs_tab, candidates_tab = st.tabs(
+    [":material/work: Find jobs", ":material/group: Find candidates"]
+)
+with jobs_tab:
+    find_jobs_tab()
+with candidates_tab:
+    find_candidates_tab()
