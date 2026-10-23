@@ -1,8 +1,9 @@
 from pypdf import PdfReader
 
 
-def read_cv(pdf_path):
-    reader = PdfReader(pdf_path)
+def read_cv(pdf) -> str:
+    # A path (CLI) or a binary file object (Streamlit upload)
+    reader = PdfReader(pdf)
 
     text = ""
 
