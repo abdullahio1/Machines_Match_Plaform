@@ -313,6 +313,14 @@ def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool] | Non
             _table_rows(cv.education, Education), num_rows="dynamic", width="stretch"
         )
         projects = st.text_area("Projects (one per line)", "\n".join(cv.projects), height=100)
+        letter_summary = cv.cover_letter_summary
+        if letter_summary is not None:
+            letter_summary = st.text_area(
+                "Cover letter summary",
+                letter_summary,
+                height=100,
+                help="Used for matching together with your CV.",
+            )
         add_to_pool = st.checkbox(
             "Add my CV to the candidate pool",
             help="Employers can then find your CV in the Find candidates tab.",
@@ -338,6 +346,7 @@ def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool] | Non
         languages=_split(languages, ","),
         projects=_split(projects, "\n"),
         search_terms=_split(search_terms, ","),
+        cover_letter_summary=(letter_summary or "").strip() or None,
     )
     return corrected, add_to_pool
 
@@ -371,11 +380,10 @@ def find_jobs_tab() -> None:
         cv_col, filters_col, find_col = st.columns(
             [5.8, 1.25, 1.25], vertical_alignment="bottom", gap="medium"
         )
-        uploaded, term = None, ""
+        uploaded, letter, term = None, None, ""
         if mode == CV_MODE:
-            uploaded = cv_col.file_uploader(
-                "Choose a PDF", type=["pdf"], label_visibility="collapsed"
-            )
+            uploaded = cv_col.file_uploader("CV (PDF)", type=["pdf"])
+            letter = cv_col.file_uploader("Cover letter (PDF, optional)", type=["pdf"])
         else:
             term = cv_col.text_input(
                 "Search term",
@@ -428,22 +436,26 @@ def find_jobs_tab() -> None:
             status.update(label="Done", state="complete")
         status_slot.empty()
 
+    # The CV is extracted again when either file changes
+    files = (uploaded.file_id, letter.file_id if letter else None) if uploaded else None
     if find and uploaded:
         with status_slot.status("Reading your CV…", expanded=True) as status:
             # The upload is a file object; a temp file can't be reopened by name on Windows
             cv_text = read_cv(uploaded)
-            if not cv_text:
-                status.update(label="Could not read any text from the PDF", state="error")
+            letter_text = read_cv(letter) if letter else None
+            if not cv_text or (letter and not letter_text):
+                pdf = "CV" if not cv_text else "cover letter"
+                status.update(label=f"Could not read any text from the {pdf} PDF", state="error")
                 return  # not st.stop(), which would also blank the other tab
             st.write("Extracting your details…")
-            st.session_state.cv = extract_cv(cv_text)
-            st.session_state.cv_file = uploaded.file_id
+            st.session_state.cv = extract_cv(cv_text, letter_text)
+            st.session_state.cv_file = files
             st.session_state.pop("result", None)
         status_slot.empty()
 
-    # Only review the CV extracted from the file that is uploaded now
+    # Only review the CV extracted from the files that are uploaded now
     cv = st.session_state.get("cv")
-    if uploaded is None or st.session_state.get("cv_file") != uploaded.file_id:
+    if uploaded is None or st.session_state.get("cv_file") != files:
         cv = None
     if cv is not None:
         with review_slot:

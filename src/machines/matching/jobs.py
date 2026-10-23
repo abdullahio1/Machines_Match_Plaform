@@ -93,11 +93,12 @@ def match_cv(
 
 def run(
     cv_path: str,
+    letter_path: str | None = None,
     region: str | None = None,
     remote_only: bool = False,
     top_k: int = 5,
 ) -> list[dict]:
-    cv = extract_cv(read_cv(cv_path))
+    cv = extract_cv(read_cv(cv_path), read_cv(letter_path) if letter_path else None)
     # Only the matching-relevant fields go to Azure, never name or email
     result = match_cv(embedding_text(cv), cv.search_terms, region, remote_only, top_k)
     print(f"[LLM] search terms: {result.search_terms!r}")
@@ -109,12 +110,15 @@ def run(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Match a CV against job ads")
     parser.add_argument("cv", nargs="?", default="data/cv.pdf")
+    parser.add_argument("--letter", help="Cover letter PDF (M2-3)")
     parser.add_argument("--region", help='Exact taxonomy label, e.g. "Stockholms län"')
     parser.add_argument("--remote", action="store_true", help="Only remote jobs")
     parser.add_argument("--top-k", type=int, default=5)
     args = parser.parse_args()
 
-    jobs = run(args.cv, region=args.region, remote_only=args.remote, top_k=args.top_k)
+    jobs = run(
+        args.cv, args.letter, region=args.region, remote_only=args.remote, top_k=args.top_k
+    )
 
     if not jobs:
         print("No matching jobs found.")
