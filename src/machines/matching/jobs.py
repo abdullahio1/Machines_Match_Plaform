@@ -69,7 +69,10 @@ def match_cv(
     top_k: int = 5,
     min_score: float | None = None,
 ) -> MatchResult:
-    """profile_text is embedding_text() of the CV; search_terms are the JobTech queries."""
+    """profile_text is what we embed: embedding_text() of a CV, or the search term itself (M2-1).
+
+    search_terms are the JobTech queries.
+    """
     if not search_terms:
         raise ValueError("at least one search term is needed")
 

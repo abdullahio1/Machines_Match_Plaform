@@ -162,7 +162,6 @@ h2 { font-size: 1.55rem !important; font-weight: 780 !important; letter-spacing:
   border-radius:11px; color:#35f0b1; font-weight:700; background:rgba(4, 87, 70, .2); border:1px solid #087b65; }
 .title-accent { background: linear-gradient(90deg, #4f8dff, #7aa7ff 60%, #9a7bff);
   -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
-.panel-label { display:flex; align-items:center; gap:.55rem; font-weight:750; color:#dce8fb; margin-bottom:.65rem; }
 .match-meta { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem; }
 .match-meta .new { color:#37efb0; font-weight:700; }
 .matches-head { display:flex; align-items:center; gap:.6rem; font-size:1.55rem; font-weight:780; letter-spacing:-.025em; }
@@ -344,6 +343,7 @@ def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool] | Non
 
 
 DEFAULT_REGION = "Hela Sverige"
+CV_MODE, TERM_MODE = "CV", "Search term"
 
 
 def find_jobs_tab() -> None:
@@ -357,13 +357,32 @@ def find_jobs_tab() -> None:
     )
 
     with st.container(border=True, key="upload_panel"):
-        st.html(f"<div class='panel-label'>{icon('file', 18)}CV (PDF)</div>")
+        # Deselecting the active option returns None; treat that as the default
+        mode = (
+            st.segmented_control(
+                "Search by",
+                [CV_MODE, TERM_MODE],
+                default=CV_MODE,
+                key="search_mode",
+                label_visibility="collapsed",
+            )
+            or CV_MODE
+        )
         cv_col, filters_col, find_col = st.columns(
             [5.8, 1.25, 1.25], vertical_alignment="bottom", gap="medium"
         )
-        uploaded = cv_col.file_uploader(
-            "Choose a PDF", type=["pdf"], label_visibility="collapsed"
-        )
+        uploaded, term = None, ""
+        if mode == CV_MODE:
+            uploaded = cv_col.file_uploader(
+                "Choose a PDF", type=["pdf"], label_visibility="collapsed"
+            )
+        else:
+            term = cv_col.text_input(
+                "Search term",
+                placeholder="e.g. data engineer, sjuksköterska, lagerarbetare",
+                label_visibility="collapsed",
+                key="term",
+            ).strip()
         with filters_col.popover(
             f"Filters ({active_filters})" if active_filters else "Filters",
             icon=":material/tune:",
@@ -385,7 +404,7 @@ def find_jobs_tab() -> None:
             "Find jobs",
             type="primary",
             icon=":material/search:",
-            disabled=uploaded is None,
+            disabled=uploaded is None and not term,
             width="stretch",
             key="find",
         )
@@ -393,6 +412,21 @@ def find_jobs_tab() -> None:
         status_slot = st.empty()
         strip_slot = st.empty()
         review_slot = st.container()
+
+    if find and term:
+        with status_slot.status("Searching JobTech, embedding new ads and ranking…") as status:
+            # No LLM step: the term is both the JobTech query and the vector search input
+            st.session_state.result = match_cv(
+                term,
+                [term],
+                region=None if region == DEFAULT_REGION else region,
+                remote_only=remote_only,
+                top_k=MAX_MATCHES,
+                min_score=min_score,
+            )
+            st.session_state.result_mode = TERM_MODE
+            status.update(label="Done", state="complete")
+        status_slot.empty()
 
     if find and uploaded:
         with status_slot.status("Reading your CV…", expanded=True) as status:
@@ -431,11 +465,15 @@ def find_jobs_tab() -> None:
                     top_k=MAX_MATCHES,
                     min_score=min_score,
                 )
+                st.session_state.result_mode = CV_MODE
                 status.update(label="Done", state="complete", expanded=False)
             status_slot.empty()
             st.rerun()  # redraw with the review collapsed above the results
 
+    # Only show the results of the mode that is selected now
     result = st.session_state.get("result")
+    if st.session_state.get("result_mode") != mode:
+        result = None
     if result is not None:
         strip_slot.html(
             f"<div class='success-strip'>{icon('check', 20)}<span>Done</span>"
@@ -493,7 +531,9 @@ def find_jobs_tab() -> None:
                         job_card(job, index, show_top_badge=sort_by == "Best match")
     else:
         st.markdown(
-            "<div style='margin-top:1rem;color:#8295b5;font-size:.94rem'>Your best matches will appear here once you upload a CV and select <b>Find jobs</b>.</div>",
+            "<div style='margin-top:1rem;color:#8295b5;font-size:.94rem'>Your best matches will appear here once you "
+            + ("upload a CV" if mode == CV_MODE else "type a search term")
+            + " and select <b>Find jobs</b>.</div>",
             unsafe_allow_html=True,
         )
 
