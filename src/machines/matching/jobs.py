@@ -15,7 +15,7 @@ from machines.cv_reader import read_cv
 from machines.ingestion.jobsearch import search_jobs
 from machines.ingestion.store import upsert_ads
 from machines.matching.ranking import filter_by_score, get_match_level, search_top_jobs
-from machines.matching.vector_search import vector_search
+from machines.matching.vector_search_ads import vector_search_ads
 from machines.models import JobAd
 
 
@@ -23,7 +23,7 @@ def retrieve_jobs(
     candidate_profile, region=None, remote_only=False, min_score=0.0, top_k=5
 ):
     # Get real matching jobs from Cosmos DB
-    jobs = vector_search(
+    jobs = vector_search_ads(
         candidate_profile,
         top_k=max(top_k, 20),
         region=region,

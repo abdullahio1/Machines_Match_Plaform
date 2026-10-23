@@ -1,4 +1,4 @@
-"""Employer lens: vector search over the `cvs` container. The ads search stays in vector_search.py."""
+"""Employer lens: vector search over the `cvs` container. The ads search is in vector_search_ads.py."""
 
 from machines.clients import cosmos_container
 from machines.config import get_settings
