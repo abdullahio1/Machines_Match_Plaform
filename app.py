@@ -17,6 +17,7 @@ from machines.ingestion.store import upsert_cvs  # noqa: E402
 from machines.matching.candidate_agent import assess_candidates  # noqa: E402
 from machines.matching.candidates import match_candidates  # noqa: E402
 from machines.matching.jobs import match_cv  # noqa: E402
+from machines.matching.skill_gap import compare_skills  # noqa: E402
 from machines.models import CandidateCV, Education, Experience  # noqa: E402
 
 MAX_MATCHES = 1000
@@ -180,6 +181,7 @@ h2 { font-size: 1.55rem !important; font-weight: 780 !important; letter-spacing:
 .score-row { display:flex; justify-content:space-between; font-weight:750; margin-top:.9rem; }
 .score-bar { height:8px; border-radius:999px; background:#293750; margin:.45rem 0 .2rem; overflow:hidden; }
 .score-bar > div { height:100%; border-radius:999px; }
+.card-skills { color:#c3d0e6; font-size:.85rem; line-height:1.4; margin-top:.45rem; }
 /* Find jobs: gradient; card Apply: solid blue; Description: outlined */
 .st-key-find button { background: linear-gradient(100deg, #5b4dff, #a23cf0 55%, #ec4899) !important; }
 [class*="st-key-card_"] .stLinkButton > a[kind="primary"] { background:#2f5bff; box-shadow:0 6px 16px rgba(47,91,255,.25); }
@@ -195,6 +197,10 @@ h2 { font-size: 1.55rem !important; font-weight: 780 !important; letter-spacing:
 def show_description(job: dict) -> None:
     st.subheader(job.get("title") or "Untitled position")
     st.caption(f"{job.get('employer') or 'Okänd arbetsgivare'} · {place_of(job)}")
+    if "matched" in job:
+        matched_col, missing_col = st.columns(2)
+        matched_col.markdown("**Your matching skills**  \n" + ("  \n".join(f"✅ {m}" for m in job["matched"]) or "–"))
+        missing_col.markdown("**Missing skills**  \n" + ("  \n".join(f"❌ {m}" for m in job["missing"]) or "–"))
     with st.container(height=380, border=True):
         st.markdown(
             (job.get("description") or "No description available.").replace(
@@ -202,6 +208,18 @@ def show_description(job: dict) -> None:
             )
         )
     st.link_button("↗  Apply for this job", job["url"], type="primary", width="stretch")
+
+
+def skills_html(job: dict) -> str:
+    """Matched and missing skills (M2-6); only the top jobs of a CV search have them."""
+    if "matched" not in job:
+        return ""
+    lines = [("✅", job["matched"]), ("❌", job["missing"])]
+    return "".join(
+        f"<div class='card-skills'>{mark} {html.escape(', '.join(skills))}</div>"
+        for mark, skills in lines
+        if skills
+    )
 
 
 def job_card(job: dict, index: int, show_top_badge: bool) -> None:
@@ -232,6 +250,7 @@ def job_card(job: dict, index: int, show_top_badge: bool) -> None:
               <span>{html.escape(level)} ({score:.2f})</span><span>{score:.0%}</span>
             </div>
             <div class='score-bar'><div style='width:{score:.0%};background:{color}'></div></div>
+            {skills_html(job)}
             """
         )
         desc_col, apply_col = st.columns(2, gap="small")

@@ -16,6 +16,7 @@ MODULES = [
     "machines.matching.vector_search_ads",
     "machines.matching.vector_search_cvs",
     "machines.matching.candidate_agent",
+    "machines.matching.skill_gap",
 ]
 
 
