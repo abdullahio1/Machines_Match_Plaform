@@ -28,9 +28,9 @@ class Settings(BaseSettings):
     # --- Cosmos DB for NoSQL ---
     cosmos_endpoint: str | None = None
     cosmos_key: SecretStr | None = None
-    cosmos_database: str = "jobmatch"
+    cosmos_database: str = "Machines_db"
     cosmos_ads_container: str = "ads"
-    cosmos_cvs_container: str = "lens_2_emp"
+    cosmos_cvs_container: str = "cvs"
 
     # --- Databricks SQL warehouse (Gold CVs, read once by etl/load_cvs.py) ---
     dbck_server_hostname: str | None = None
