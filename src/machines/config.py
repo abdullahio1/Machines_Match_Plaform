@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     cosmos_ads_container: str = "ads"
     cosmos_cvs_container: str = "cvs"
 
+    # --- Azure Blob Storage (original CV PDFs, only with the candidate's opt-in, M2-9) ---
+    blob_connection_string: SecretStr | None = None
+    blob_cvs_container: str = "cvs"
+
     # --- Databricks SQL warehouse (Gold CVs, read once by etl/load_cvs.py) ---
     dbck_server_hostname: str | None = None
     dbck_http_path: str | None = None

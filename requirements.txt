@@ -1,4 +1,5 @@
 azure-cosmos
+azure-storage-blob
 openai
 pydantic-settings
 httpx
