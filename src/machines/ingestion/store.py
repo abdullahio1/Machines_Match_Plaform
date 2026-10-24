@@ -22,8 +22,11 @@ def _ads_container() -> ContainerProxy:
 
 
 def ad_to_text(ad: JobAd) -> str:
-    """The text we embed for an ad. Title and occupation first so they always fit."""
-    parts = [ad.title, ad.occupation, ad.employer, ad.municipality, ad.description]
+    """The text we embed for an ad: matching-relevant fields only, title and occupation first so they always fit.
+
+    Employer and place are left out; location is a filter, not part of the match (M2-8).
+    """
+    parts = [ad.title, ad.occupation, ad.description]
     return "\n".join(p for p in parts if p)[:MAX_EMBED_CHARS]
 
 
