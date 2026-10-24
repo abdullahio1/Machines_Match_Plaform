@@ -88,11 +88,6 @@ LEVEL_COLORS = {
 }
 
 
-def logo_color(name: str) -> str:
-    # Stable across restarts (built-in hash() is randomised per process)
-    return LOGO_COLORS[sum(map(ord, name)) % len(LOGO_COLORS)]
-
-
 APP_CSS = """
 <style>
 :root { color-scheme: dark; }
@@ -211,18 +206,16 @@ def show_description(job: dict) -> None:
 
 
 def skills_html(job: dict) -> str:
-    """Matched and missing skills (M2-6); only the top jobs of a CV search have them."""
+    """Matched and missing skill counts (M2-6); the Description dialog lists them."""
     if "matched" not in job:
         return ""
-    lines = [("✅", job["matched"]), ("❌", job["missing"])]
-    return "".join(
-        f"<div class='card-skills'>{mark} {html.escape(', '.join(skills))}</div>"
-        for mark, skills in lines
-        if skills
+    return (
+        f"<div class='card-skills'>✅ {len(job['matched'])} matching skills"
+        f" · ❌ {len(job['missing'])} missing</div>"
     )
 
 
-def job_card(job: dict, index: int, show_top_badge: bool) -> None:
+def job_card(job: dict, index: int) -> None:
     score = max(0.0, min(float(job.get("score", 0)), 1.0))
     title = html.escape(job.get("title") or "Untitled position")
     employer_raw = job.get("employer") or "Okänd arbetsgivare"
@@ -231,7 +224,7 @@ def job_card(job: dict, index: int, show_top_badge: bool) -> None:
     color = LEVEL_COLORS.get(level, "#8ea0bd")
     badge = (
         "<div class='top-badge'>★ Top match</div>"
-        if show_top_badge and index == 0
+        if index == 0
         else ""
     )
 
@@ -240,7 +233,6 @@ def job_card(job: dict, index: int, show_top_badge: bool) -> None:
             f"""
             <div class='card-head'>
               <div>{badge}<div class='card-title'>{title}</div></div>
-              <div class='logo' style='background:{logo_color(employer_raw)}'>{html.escape(employer_raw[:1].upper())}</div>
             </div>
             <div class='card-meta'>
               <span>{icon("building")}{employer}</span><span>•</span>
@@ -380,6 +372,8 @@ def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool, bool]
 
 
 DEFAULT_REGION = "Hela Sverige"
+PAGE_SIZES = [8, 12, 24, 48]  # multiples of the four cards per row
+DEFAULT_PAGE_SIZE = 12
 CV_MODE, TERM_MODE = "CV", "Search term"
 
 
@@ -461,6 +455,7 @@ def find_jobs_tab() -> None:
                 min_score=min_score,
             )
             st.session_state.result_mode = TERM_MODE
+            st.session_state.pop("shown", None)
             status.update(label="Done", state="complete")
         status_slot.empty()
 
@@ -508,18 +503,16 @@ def find_jobs_tab() -> None:
                     top_k=MAX_MATCHES,
                     min_score=min_score,
                 )
-                if st.session_state.result.jobs:
-                    st.write("Comparing your skills with the top jobs…")
-                    # Only the skills list goes to the chat model
-                    compare_skills(cv.skills, st.session_state.result.jobs)
                 st.session_state.result_mode = CV_MODE
+                st.session_state.pop("shown", None)
                 status.update(label="Done", state="complete", expanded=False)
             status_slot.empty()
             st.rerun()  # redraw with the review collapsed above the results
 
     # Only show the results of the mode that is selected now
     result = st.session_state.get("result")
-    if st.session_state.get("result_mode") != mode:
+    result_mode = st.session_state.get("result_mode")
+    if result_mode != mode:
         result = None
     if result is not None:
         strip_slot.html(
@@ -553,21 +546,30 @@ def find_jobs_tab() -> None:
                 "No matching jobs found. Try a lower minimum score, another region, or turn off the remote filter."
             )
         else:
-            head, sort_col = st.columns([5, 1.7], vertical_alignment="center")
+            head, size_col = st.columns([5, 1.7], vertical_alignment="center")
             head.html(
                 f"<div class='matches-head'>{icon('cards', 26)}{len(result.jobs)} matches</div>"
             )
-            sort_by = sort_col.selectbox(
-                "Sort jobs",
-                ["Best match", "Lowest match"],
-                format_func=lambda option: f"Sort by: {option}",
+            page_size = size_col.selectbox(
+                "Jobs per page",
+                PAGE_SIZES,
+                index=PAGE_SIZES.index(DEFAULT_PAGE_SIZE),
+                format_func=lambda n: f"Show {n} at a time",
                 label_visibility="collapsed",
+                key="page_size",
+                on_change=lambda: st.session_state.pop("shown", None),
             )
-            jobs = sorted(
-                result.jobs,
-                key=lambda item: item.get("score", 0),
-                reverse=sort_by == "Best match",
-            )
+            # result.jobs is already sorted by match score, best first
+            shown = min(st.session_state.get("shown", page_size), len(result.jobs))
+            jobs = result.jobs[:shown]
+            # Compare skills only for the cards on screen, so "Load more" pays for its own jobs
+            todo = [job for job in jobs if "skills_checked" not in job]
+            if result_mode == CV_MODE and todo:
+                with st.spinner(f"Comparing your skills with {len(todo)} jobs…"):
+                    # Only the skills list goes to the chat model
+                    compare_skills(st.session_state.cv.skills, todo)
+                for job in todo:
+                    job["skills_checked"] = True
             # Four equal-width cards per row. This prevents Streamlit's horizontal flex layout from shrinking cards.
             for start in range(0, len(jobs), 4):
                 cols = st.columns(4, gap="medium")
@@ -575,7 +577,15 @@ def find_jobs_tab() -> None:
                     cols, enumerate(jobs[start : start + 4], start=start)
                 ):
                     with col:
-                        job_card(job, index, show_top_badge=sort_by == "Best match")
+                        job_card(job, index)
+            left = len(result.jobs) - shown
+            if left:
+                st.button(
+                    f"Load {min(page_size, left)} more ({left} left)",
+                    icon=":material/expand_more:",
+                    on_click=lambda: st.session_state.update(shown=shown + page_size),
+                    key="load_more",
+                )
     else:
         st.markdown(
             "<div style='margin-top:1rem;color:#8295b5;font-size:.94rem'>Your best matches will appear here once you "
