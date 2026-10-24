@@ -10,7 +10,6 @@ from pydantic import BaseModel
 from machines.clients import openai_client
 from machines.config import get_settings
 
-TOP_JOBS = 12  # jobs compared per search: the first three rows of cards
 BATCH_SIZE = 4  # ads per chat call; the batches run in parallel
 MAX_AD_CHARS = 3000
 
@@ -57,13 +56,10 @@ def _compare_batch(skills: list[str], labelled: dict[str, dict]) -> list[SkillMa
 
 
 def compare_skills(skills: list[str], jobs: list[dict]) -> None:
-    """Add matched and missing skills to the first TOP_JOBS jobs, in place.
-
-    Jobs the model skipped, and the jobs after TOP_JOBS, get no keys.
-    """
+    """Add matched and missing skills to each job, in place. Jobs the model skipped get no keys."""
     if not skills:
         return
-    labelled = {f"J{i}": job for i, job in enumerate(jobs[:TOP_JOBS], 1)}
+    labelled = {f"J{i}": job for i, job in enumerate(jobs, 1)}
     labels = list(labelled)
     batches = [
         {label: labelled[label] for label in labels[i : i + BATCH_SIZE]}
