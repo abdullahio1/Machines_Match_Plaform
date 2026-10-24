@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     # --- Retrieval / matching knobs ---
     max_ads_per_query: int = 100  # JobSearch hard limit per page is 100
     max_pages_per_query: int = 2  # => at most 200 ads fetched per occupation query
-    min_similarity: float = 0.35  # matches "Weak match" cutoff in scoring.py
+    min_similarity: float = 0.38  # calibrated on 5 test CVs in M2-7
 
     # Accept the endpoint with or without the "/openai/v1" suffix the portal sometimes shows.
     @field_validator("azure_openai_endpoint")
