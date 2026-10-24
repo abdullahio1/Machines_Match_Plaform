@@ -15,6 +15,7 @@ from machines.cv_reader import read_cv
 from machines.ingestion.jobsearch import search_jobs
 from machines.ingestion.store import upsert_ads
 from machines.matching.ranking import filter_by_score, get_match_level, search_top_jobs
+from machines.matching.skill_gap import compare_skills
 from machines.matching.vector_search_ads import vector_search_ads
 from machines.models import JobAd
 
@@ -101,6 +102,7 @@ def run(
     cv = extract_cv(read_cv(cv_path), read_cv(letter_path) if letter_path else None)
     # Only the matching-relevant fields go to Azure, never name or email
     result = match_cv(embedding_text(cv), cv.search_terms, region, remote_only, top_k)
+    compare_skills(cv.skills, result.jobs)
     print(f"[LLM] search terms: {result.search_terms!r}")
     print(f"[JobTech] fetched {result.fetched} ads")
     print(f"[Cosmos] embedded and stored {result.stored} new ads")
@@ -126,6 +128,9 @@ def main() -> None:
         print(f"\n{i}. {job['title']} — {job.get('employer') or 'okänd arbetsgivare'}")
         print(f"   {job.get('municipality')}, {job.get('region')}")
         print(f"   {job['match_level']} (score {job['score']:.3f})")
+        if "matched" in job:
+            print(f"   ✅ {', '.join(job['matched']) or '–'}")
+            print(f"   ❌ {', '.join(job['missing']) or '–'}")
         print(f"   {job['url']}")
 
 
