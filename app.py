@@ -508,6 +508,10 @@ def find_jobs_tab() -> None:
                     top_k=MAX_MATCHES,
                     min_score=min_score,
                 )
+                if st.session_state.result.jobs:
+                    st.write("Comparing your skills with the top jobs…")
+                    # Only the skills list goes to the chat model
+                    compare_skills(cv.skills, st.session_state.result.jobs)
                 st.session_state.result_mode = CV_MODE
                 status.update(label="Done", state="complete", expanded=False)
             status_slot.empty()
