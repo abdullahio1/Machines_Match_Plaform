@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 from azure.cosmos import ContainerProxy, CosmosClient
+from azure.storage.blob import BlobServiceClient, ContainerClient
 from openai import OpenAI
 
 from machines.config import get_settings
@@ -28,3 +29,12 @@ def cosmos_container(name: str) -> ContainerProxy:
         settings.cosmos_endpoint, credential=settings.cosmos_key.get_secret_value()
     )
     return client.get_database_client(settings.cosmos_database).get_container_client(name)
+
+
+@lru_cache
+def blob_container() -> ContainerClient:
+    settings = get_settings()
+    settings.require("blob_connection_string")
+    return BlobServiceClient.from_connection_string(
+        settings.blob_connection_string.get_secret_value()
+    ).get_container_client(settings.blob_cvs_container)

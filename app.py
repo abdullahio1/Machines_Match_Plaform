@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent / "src"))
 from machines.config import get_settings  # noqa: E402
 from machines.cv_llm import embedding_text, extract_cv  # noqa: E402
 from machines.cv_reader import read_cv  # noqa: E402
-from machines.ingestion.store import upsert_cvs  # noqa: E402
+from machines.ingestion.store import upload_cv_pdf, upsert_cvs  # noqa: E402
 from machines.matching.candidate_agent import assess_candidates  # noqa: E402
 from machines.matching.candidates import match_candidates  # noqa: E402
 from machines.matching.jobs import match_cv  # noqa: E402
@@ -269,10 +269,10 @@ def _split(text: str, sep: str) -> list[str]:
     return [part.strip() for part in text.split(sep) if part.strip()]
 
 
-def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool] | None:
+def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool, bool] | None:
     """Show the extracted CV for the user to check and complete.
 
-    Returns the corrected CV and the candidate-pool opt-in once the user confirms it.
+    Returns the corrected CV, the candidate-pool opt-in and the PDF opt-in once the user confirms it.
     """
     missing = [
         label
@@ -327,6 +327,11 @@ def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool] | Non
             help="Employers can then find your CV in the Find candidates tab.",
             key=f"add_to_pool_{cv.id}",  # unticked again for every new CV
         )
+        store_pdf = st.checkbox(
+            "Let employers who accept me view my original CV",
+            help="Only together with the candidate pool. We store your PDF privately, under an anonymous name.",
+            key=f"store_pdf_{cv.id}",
+        )
         confirmed = st.form_submit_button(
             "Looks correct, find jobs", type="primary", icon=":material/check:"
         )
@@ -334,6 +339,9 @@ def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool] | Non
         return None
     if not _split(search_terms, ","):
         st.error("Add at least one job search term.")
+        return None
+    if store_pdf and not add_to_pool:
+        st.error("Your original CV can only be shared when you add your CV to the candidate pool.")
         return None
     corrected = CandidateCV(
         id=cv.id,
@@ -349,7 +357,7 @@ def review_cv(cv: CandidateCV, expanded: bool) -> tuple[CandidateCV, bool] | Non
         search_terms=_split(search_terms, ","),
         cover_letter_summary=(letter_summary or "").strip() or None,
     )
-    return corrected, add_to_pool
+    return corrected, add_to_pool, store_pdf
 
 
 DEFAULT_REGION = "Hela Sverige"
@@ -462,10 +470,13 @@ def find_jobs_tab() -> None:
         with review_slot:
             reviewed = review_cv(cv, expanded=st.session_state.get("result") is None)
         if reviewed is not None:
-            cv, add_to_pool = reviewed
+            cv, add_to_pool, store_pdf = reviewed
             st.session_state.cv = cv
             with status_slot.status("Matching your CV…", expanded=True) as status:
                 if add_to_pool:
+                    # Only with the second opt-in (M2-9); otherwise pdf stays None
+                    pdf = upload_cv_pdf(cv, uploaded.getvalue()) if store_pdf else None
+                    cv = cv.model_copy(update={"pdf": pdf})
                     st.write("Adding your CV to the candidate pool…")
                     upsert_cvs([cv], source="platform")
                 st.write("Searching JobTech, embedding new ads and ranking…")

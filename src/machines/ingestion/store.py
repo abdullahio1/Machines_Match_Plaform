@@ -1,12 +1,13 @@
-"""Embed job ads and CVs and upsert them into Cosmos (`ads` and `cvs`)."""
+"""Embed job ads and CVs and upsert them into Cosmos (`ads` and `cvs`); original CV PDFs go to Blob Storage."""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
 from azure.cosmos import ContainerProxy
+from azure.storage.blob import ContentSettings
 
-from machines.clients import cosmos_container
+from machines.clients import blob_container, cosmos_container
 from machines.config import get_settings
 from machines.cv_llm import embedding_text
 from machines.embeddings import embed_texts
@@ -84,3 +85,12 @@ def upsert_cvs(cvs: list[CandidateCV], source: str) -> None:
     for cv, vector in zip(cvs, vectors, strict=True):
         # Name and email are stored with the CV but never part of the embedded text.
         container.upsert_item(cv.model_dump() | {"source": source, "embedding": vector})
+
+
+def upload_cv_pdf(cv: CandidateCV, data: bytes) -> str:
+    """Store the original CV PDF as `<id>.pdf`, never under the uploaded filename. Returns the blob name."""
+    name = f"{cv.id}.pdf"
+    blob_container().upload_blob(
+        name, data, overwrite=True, content_settings=ContentSettings(content_type="application/pdf")
+    )
+    return name
