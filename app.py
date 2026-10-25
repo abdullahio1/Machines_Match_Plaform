@@ -14,7 +14,11 @@ from machines.config import get_settings  # noqa: E402
 from machines.cv_llm import embedding_text, extract_cv  # noqa: E402
 from machines.cv_reader import read_cv  # noqa: E402
 from machines.ingestion.store import upload_cv_pdf, upsert_cvs  # noqa: E402
-from machines.matching.candidate_agent import assess_candidates  # noqa: E402
+from machines.matching.candidate_agent import (  # noqa: E402
+    Comparison,
+    assess_candidates,
+    compare_candidates,
+)
 from machines.matching.candidates import match_candidates  # noqa: E402
 from machines.matching.jobs import match_cv  # noqa: E402
 from machines.matching.skill_gap import compare_skills  # noqa: E402
@@ -117,6 +121,8 @@ h2 { font-size: 1.55rem !important; font-weight: 780 !important; letter-spacing:
 .st-key-upload_panel_candidates textarea {
   background: rgba(7, 20, 40, .62) !important; color: #eef3ff !important; border-color: #3b5a85 !important;
 }
+.st-key-compare_panel details { border-color: #2d476b !important; border-radius: 14px; }
+.st-key-compare_panel summary { background: rgba(14, 29, 53, .9) !important; color: #eef3ff !important; }
 .st-key-upload_panel [data-testid="stFileUploaderDropzoneInstructions"],
 .st-key-upload_panel_candidates [data-testid="stFileUploaderDropzoneInstructions"] { color: #c6d5ed; }
 .st-key-upload_panel [data-testid="stFileUploader"] section > button { border-radius: 9px; }
@@ -688,6 +694,65 @@ def candidate_card(candidate: dict, index: int) -> None:
             show_candidate_cv(candidate, index)
 
 
+RATING_ICONS = {"strong": "✅ Strong", "partial": "🟡 Partial", "not shown": "❌ Not shown"}
+
+
+def show_comparison(comparison: Comparison, label_a: str, label_b: str) -> None:
+    winner = {"A": label_a, "B": label_b}.get(comparison.verdict)
+    if winner:
+        st.success(f"**{winner} is likely the better match for this job.**", icon=":material/balance:")
+    else:
+        st.info("**Too close to call.** Compare the evidence below.", icon=":material/balance:")
+    reason = comparison.reason.replace("Candidate A", label_a).replace("Candidate B", label_b)
+    st.markdown(reason)
+    st.dataframe(
+        [
+            {
+                "Requirement": check.requirement,
+                label_a: RATING_ICONS[check.a],
+                label_b: RATING_ICONS[check.b],
+            }
+            for check in comparison.requirements
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+    ask_a_col, ask_b_col = st.columns(2)
+    for col, label, questions in [
+        (ask_a_col, label_a, comparison.ask_a),
+        (ask_b_col, label_b, comparison.ask_b),
+    ]:
+        if questions:
+            col.markdown(f"**Ask {label}**  \n" + "  \n".join(f"• {q}" for q in questions))
+    st.caption("“Not shown” means the CV does not mention it. The AI suggests; you decide.")
+
+
+def compare_box(candidates: list[dict]) -> None:
+    indexes = list(range(len(candidates)))
+    with (
+        st.container(key="compare_panel"),
+        st.expander("Compare two candidates", icon=":material/compare_arrows:"),
+    ):
+        a_col, b_col, button_col = st.columns([2, 2, 1.3], vertical_alignment="bottom")
+        a = a_col.selectbox("First candidate", indexes, index=0, format_func=_candidate_label, key="compare_a")
+        b = b_col.selectbox(
+            "Second candidate", indexes, index=min(1, len(indexes) - 1),
+            format_func=_candidate_label, key="compare_b",
+        )
+        if button_col.button(
+            "Compare", type="primary", icon=":material/balance:", disabled=a == b,
+            width="stretch", key="compare",
+        ):
+            with st.spinner("AI is comparing the two CVs against your ad…"):
+                st.session_state.comparison = (
+                    a, b,
+                    compare_candidates(st.session_state.candidate_query, candidates[a], candidates[b]),
+                )
+        if "comparison" in st.session_state:
+            a, b, comparison = st.session_state.comparison
+            show_comparison(comparison, _candidate_label(a), _candidate_label(b))
+
+
 def find_candidates_tab() -> None:
     with st.container(border=True, key="upload_panel_candidates"):
         st.html(f"<div class='panel-label'>{icon('file', 18)}Job ad or requirements</div>")
@@ -725,6 +790,8 @@ def find_candidates_tab() -> None:
                 st.write(f"AI is reading the top {len(candidates)} CVs against your ad…")
                 candidates = assess_candidates(query, candidates)
             st.session_state.candidates = candidates
+            st.session_state.candidate_query = query
+            st.session_state.pop("comparison", None)
             status.update(label="Done", state="complete", expanded=False)
 
     candidates = st.session_state.get("candidates")
@@ -737,6 +804,8 @@ def find_candidates_tab() -> None:
     if not candidates:
         st.info("No matching candidates found. Try describing the role in more detail.")
         return
+
+    compare_box(candidates)
 
     head, top_col = st.columns([5, 2.2], vertical_alignment="center")
     head.html(
