@@ -1,7 +1,7 @@
 """assess_candidates() batches, merges and re-ranks; the chat model is mocked."""
 
 from machines.matching import candidate_agent
-from machines.matching.candidate_agent import CandidateAssessment
+from machines.matching.candidate_agent import CandidateAssessment, Comparison, RequirementCheck
 
 
 def fake_batch(scores):
@@ -51,3 +51,24 @@ def test_batches_of_ten_with_running_labels(monkeypatch):
 
     assert [len(batch) for batch in seen] == [10, 10, 5]
     assert list(seen[2]) == ["C21", "C22", "C23", "C24", "C25"]
+
+
+def test_compare_sends_only_matching_fields(monkeypatch):
+    sent = []
+    report = Comparison(
+        requirements=[RequirementCheck(requirement="Python", a="strong", b="not shown")],
+        verdict="A", reason="Candidate A shows Python.", ask_a=[], ask_b=["Python?"],
+    )
+
+    def parse(system, user, response_format):
+        sent.append(user)
+        return report
+
+    monkeypatch.setattr(candidate_agent, "_parse", parse)
+    a = {"id": "a", "name": "Elsa Romero", "email": "elsa@mail.com", "pdf": "a.pdf", "skills": ["Python"]}
+    b = {"id": "b", "name": "Omar Ali", "email": "omar@mail.com", "skills": ["SQL"]}
+
+    assert candidate_agent.compare_candidates("Data engineer, Python", a, b) is report
+    for personal in ["Elsa", "Romero", "Omar", "@mail.com", "a.pdf"]:
+        assert personal not in sent[0]
+    assert "Python" in sent[0] and "SQL" in sent[0]
