@@ -117,9 +117,6 @@ SEARCH_CSS = """
 /* Scroll targets stop below the sticky nav bar (static on phones) */
 [class*="st-key-anchor_"] { scroll-margin-top:5.5rem; }
 @media (max-width: 760px) { [class*="st-key-anchor_"] { scroll-margin-top:1rem; } }
-/* Compare two candidates */
-.st-key-compare_panel details { border:1px solid #2d476b !important; border-radius:16px; background:linear-gradient(180deg, #0f1f38, #0b1a30); }
-.st-key-compare_panel summary { color:#eef3ff !important; font-weight:650; }
 /* Bottom bar: filters above the input */
 .mm-chips { display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; color:#6f82a5; font-size:.8rem; }
 </style>
@@ -661,6 +658,18 @@ def _roles(candidate: dict) -> str:
     return ", ".join(job["title"] for job in candidate.get("experience") or []) or "No roles listed"
 
 
+def _picked(candidates: list[dict]) -> list[int]:
+    """Ranks of the candidates ticked for comparison (M3-7), best first."""
+    return [rank for rank, cv in enumerate(candidates) if st.session_state.get(f"pick_{cv['id']}")]
+
+
+def _compare_toggle(candidate: dict) -> None:
+    key = f"pick_{candidate['id']}"
+    # At most two: once two are ticked, the other boxes are disabled
+    full = len(_picked(st.session_state.candidates_chat["candidates"])) >= 2
+    st.checkbox("Compare", key=key, disabled=full and not st.session_state.get(key))
+
+
 def _top_candidate_card(item: tuple[int, dict]) -> None:
     index, candidate = item
     with st.container(key=f"topcard_{candidate['id']}"):
@@ -676,7 +685,8 @@ def _top_candidate_card(item: tuple[int, dict]) -> None:
             f"<div class='mm-meta'><span style='color:#f5b544'>✗ Missing {len(candidate.get('missing') or [])}</span></div>"
             f"<div class='mm-pills'>{_pills(candidate.get('missing') or [], 'miss')}</div>"
         )
-        with st.container(horizontal=True, horizontal_alignment="right"):
+        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+            _compare_toggle(candidate)
             if st.button("View anonymous CV", key=f"cv_{candidate['id']}", icon=":material/description:", type="primary"):
                 _show_candidate_cv(candidate, index)
 
@@ -693,8 +703,10 @@ def _candidate_card(item: tuple[int, dict]) -> None:
             f"<div class='mm-skills'><span class='ok'>✓ {len(candidate.get('matched') or [])} requirements met</span><br>"
             f"<span class='miss'>✗ {len(candidate.get('missing') or [])} missing</span></div>"
         )
-        if st.button("View CV", key=f"cv_{candidate['id']}", width="stretch"):
-            _show_candidate_cv(candidate, index)
+        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+            _compare_toggle(candidate)
+            if st.button("View CV", key=f"cv_{candidate['id']}"):
+                _show_candidate_cv(candidate, index)
 
 
 RATING_ICONS = {"strong": "✅ Strong", "partial": "🟡 Partial", "not shown": "❌ Not shown"}
@@ -725,33 +737,23 @@ def _show_comparison(comparison: Comparison, label_a: str, label_b: str) -> None
     )
 
 
-def _compare_box(chat: dict, ad_text: str) -> None:
-    candidates = chat["candidates"]
-    indexes = list(range(len(candidates)))
-    with (
-        st.container(key="compare_panel"),
-        st.expander("Compare two candidates", icon=":material/compare_arrows:"),
-    ):
-        a_col, b_col, button_col = st.columns([2, 2, 1.3], vertical_alignment="bottom")
-        a = a_col.selectbox("First candidate", indexes, index=0, format_func=_candidate_label, key="compare_a")
-        b = b_col.selectbox(
-            "Second candidate", indexes, index=min(1, len(indexes) - 1), format_func=_candidate_label, key="compare_b"
-        )
-        if button_col.button(
-            "Compare", type="primary", icon=":material/balance:", disabled=a == b, width="stretch", key="compare"
-        ):
-            with st.spinner("Comparing the two CVs against your ad…"):
-                chat["comparison"] = (a, b, compare_candidates(ad_text, candidates[a], candidates[b]))
-        if "comparison" in chat:
-            a, b, comparison = chat["comparison"]
-            _show_comparison(comparison, _candidate_label(a), _candidate_label(b))
+@st.dialog("Compare candidates", width="large")
+def _comparison_dialog(chat: dict, ad_text: str, a: int, b: int) -> None:
+    # Keep the last comparison, so reopening the same pair needs no new AI call
+    if chat.get("comparison", ())[:2] != (a, b):
+        candidates = chat["candidates"]
+        with st.spinner("Comparing the two CVs against your ad…"):
+            chat["comparison"] = (a, b, compare_candidates(ad_text, candidates[a], candidates[b]))
+    _show_comparison(chat["comparison"][2], _candidate_label(a), _candidate_label(b))
 
 
 ALL_CATEGORIES = "All categories"
 CANDIDATE_FILTER_DEFAULTS = {"cand_category": ALL_CATEGORIES, "cand_min_fit": 0}
 
 
-def _candidates_bottom_bar(candidates: list[dict] | None):
+def _candidates_bottom_bar(candidates: list[dict] | None) -> tuple:
+    """The filters, the Compare button once two cards are ticked, and the input; returns (prompt, compare clicked)."""
+    compare = False
     with st.bottom:
         with st.container(horizontal=True, vertical_alignment="center", gap="small"):
             with st.popover("Filters", icon=":material/tune:"):
@@ -766,12 +768,23 @@ def _candidates_bottom_bar(candidates: list[dict] | None):
                 st.slider("Minimum AI fit", 0, 100, step=5, key="cand_min_fit", help="Good ≥ 50 · Strong ≥ 75")
             chips = [st.session_state.cand_category, f"Min AI fit {st.session_state.cand_min_fit}"]
             st.html(f"<div class='mm-chips'>{_pills(chips)}</div>")
-        return st.chat_input(
+            picked = _picked(candidates or [])
+            if len(picked) == 2:
+                compare = st.button(
+                    f"Compare {_candidate_label(picked[0])} and {_candidate_label(picked[1])}",
+                    type="primary",
+                    icon=":material/balance:",
+                    key="compare",
+                )
+            elif picked:
+                st.html(f"<div class='mm-chips'>{_candidate_label(picked[0])} ticked · tick one more to compare</div>")
+        prompt = st.chat_input(
             "Paste the job ad or requirements, or attach it as a PDF",
             accept_file=True,
             file_type=["pdf"],
             key="candidates_input",
         )
+    return prompt, compare
 
 
 def find_candidates_page() -> None:
@@ -785,9 +798,11 @@ def find_candidates_page() -> None:
 
 
 def _candidates_chat(chat: dict) -> None:
-    prompt = _candidates_bottom_bar(chat.get("candidates"))
+    prompt, compare = _candidates_bottom_bar(chat.get("candidates"))
     if prompt:
         chat.clear()  # also drops the last comparison
+        for key in [k for k in st.session_state if str(k).startswith("pick_")]:
+            del st.session_state[key]
         files = prompt.files if "files" in prompt and prompt.files else []
         chat["query"] = {
             "text": prompt.text.strip(),
@@ -831,7 +846,7 @@ def _candidates_chat(chat: dict) -> None:
         _robot_says("**No candidates matched.** Try describing the role in more detail.")
         return
     category = st.session_state.cand_category
-    # Filters run on the loaded top 50 and keep each candidate's rank, so labels match the compare box
+    # Filters run on the loaded top 50 and keep each candidate's rank, so labels stay the same
     filtered = filter_candidates(
         candidates, None if category == ALL_CATEGORIES else category, st.session_state.cand_min_fit
     )
@@ -842,7 +857,8 @@ def _candidates_chat(chat: dict) -> None:
             + (f"**{len(filtered)}** of them match your filters. " if len(filtered) < len(candidates) else "")
             + "Names and contact details stay hidden."
         )
-    _compare_box(chat, ad_text)
+    if compare:
+        _comparison_dialog(chat, ad_text, *_picked(candidates))
     if not filtered:
         _robot_says("**No candidates match these filters.** Try another category or a lower minimum AI fit.")
         return
