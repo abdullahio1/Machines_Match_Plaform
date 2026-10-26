@@ -1,5 +1,7 @@
 """assess_candidates() batches, merges and re-ranks; the chat model is mocked."""
 
+from types import SimpleNamespace
+
 from machines.matching import candidate_agent
 from machines.matching.candidate_agent import CandidateAssessment, Comparison, RequirementCheck
 
@@ -65,7 +67,7 @@ def fake_parse(monkeypatch, judge):
     """judge(first_skills) -> verdict; records every prompt sent."""
     sent = []
 
-    def parse(system, user, response_format):
+    def parse(system, user, response_format, **kwargs):
         sent.append(user)
         first = user.split("CANDIDATE A: ")[1].split("CANDIDATE B: ")[0]
         return report(judge(first))
@@ -115,3 +117,36 @@ def test_batches_are_shuffled(monkeypatch):
     candidate_agent.assess_candidates("ad", [{"id": str(i), "score": 0.5} for i in range(12)])
 
     assert [cv["id"] for cv in seen[0].values()][:3] == ["11", "10", "9"]
+
+
+def settings(compare_deployment):
+    return SimpleNamespace(compare_deployment=compare_deployment, chat_deployment="gpt-5.4")
+
+
+def recording_parse(monkeypatch):
+    calls = []
+
+    def parse(system, user, response_format, **kwargs):
+        calls.append(kwargs)
+        return report("A")
+
+    monkeypatch.setattr(candidate_agent, "_parse", parse)
+    return calls
+
+
+def test_compare_uses_the_reasoning_deployment(monkeypatch):
+    calls = recording_parse(monkeypatch)
+    monkeypatch.setattr(candidate_agent, "get_settings", lambda: settings("COMPARE_DEPLOYMENT"))
+
+    candidate_agent.compare_candidates("ad", A, B)
+
+    assert calls == [{"model": "COMPARE_DEPLOYMENT", "reasoning_effort": "high"}] * 2
+
+
+def test_compare_falls_back_to_the_chat_model(monkeypatch):
+    calls = recording_parse(monkeypatch)
+    monkeypatch.setattr(candidate_agent, "get_settings", lambda: settings(None))
+
+    candidate_agent.compare_candidates("ad", A, B)
+
+    assert calls == [{}, {}]  # default chat_deployment, no reasoning_effort
