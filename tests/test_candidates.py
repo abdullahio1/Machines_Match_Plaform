@@ -37,3 +37,25 @@ def test_empty_query_is_rejected(fake_search):
     with pytest.raises(ValueError):
         candidates.match_candidates("   ")
     assert fake_search == []
+
+
+CANDIDATES = [
+    {"id": "a", "ai_score": 90, "category": "Data & AI"},
+    {"id": "b", "ai_score": 60, "category": "Software development"},
+    {"id": "c", "ai_score": 40, "category": "Data & AI"},
+    {"id": "d", "ai_score": None},  # skipped by the agent
+]
+
+
+def test_filter_keeps_rank_for_stable_labels():
+    result = candidates.filter_candidates(CANDIDATES, category="Data & AI")
+    assert [(rank, cv["id"]) for rank, cv in result] == [(0, "a"), (2, "c")]
+
+
+def test_filter_by_min_fit_and_category_together():
+    assert [cv["id"] for _, cv in candidates.filter_candidates(CANDIDATES, min_fit=50)] == ["a", "b"]
+    assert [cv["id"] for _, cv in candidates.filter_candidates(CANDIDATES, "Data & AI", 50)] == ["a"]
+
+
+def test_no_filters_keep_everyone():
+    assert len(candidates.filter_candidates(CANDIDATES)) == 4

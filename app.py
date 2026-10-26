@@ -5,6 +5,7 @@ Run from the repo root: streamlit run app.py
 
 import html
 import sys
+from collections import Counter
 from pathlib import Path
 
 import streamlit as st
@@ -15,11 +16,12 @@ from machines.cv_llm import embedding_text, extract_cv  # noqa: E402
 from machines.cv_reader import read_cv  # noqa: E402
 from machines.ingestion.store import upload_cv_pdf, upsert_cvs  # noqa: E402
 from machines.matching.candidate_agent import (  # noqa: E402
+    CATEGORIES,
     Comparison,
     assess_candidates,
     compare_candidates,
 )
-from machines.matching.candidates import match_candidates  # noqa: E402
+from machines.matching.candidates import filter_candidates, match_candidates  # noqa: E402
 from machines.matching.jobs import match_cv  # noqa: E402
 from machines.matching.skill_gap import compare_skills  # noqa: E402
 from machines.models import CandidateCV, Education, Experience  # noqa: E402
@@ -603,6 +605,7 @@ def find_jobs_tab() -> None:
 
 MAX_CANDIDATES = 50
 SHOW_TOP = [5, 10, 20, 50]
+ALL_CATEGORIES = "All categories"
 
 
 def _candidate_label(index: int) -> str:
@@ -625,7 +628,7 @@ def show_candidate_cv(candidate: dict, index: int) -> None:
     st.subheader(_candidate_label(index))
     st.caption(
         f"AI fit {candidate.get('ai_score', '–')}/100 · similarity {candidate['score']:.2f} · "
-        f"{'Kaggle dataset' if candidate.get('source') == 'kaggle' else 'Uploaded on the platform'}"
+        f"{candidate.get('category') or 'Uncategorised'} · {'Kaggle dataset' if candidate.get('source') == 'kaggle' else 'Uploaded on the platform'}"
     )
     if candidate.get("ai_summary"):
         st.markdown(candidate["ai_summary"])
@@ -667,6 +670,7 @@ def candidate_card(candidate: dict, index: int) -> None:
     roles = ", ".join(job["title"] for job in candidate.get("experience") or []) or "No roles listed"
     summary = candidate.get("ai_summary") or ", ".join((candidate.get("skills") or [])[:8])
     source = "Kaggle" if candidate.get("source") == "kaggle" else "Uploaded"
+    category = candidate.get("category") or "Uncategorised"
 
     with st.container(border=True, key=f"card_cand_{candidate['id']}"):
         st.html(
@@ -677,7 +681,8 @@ def candidate_card(candidate: dict, index: int) -> None:
             </div>
             <div class='card-meta'><span>{icon("building")}{html.escape(roles)}</span></div>
             <div class='card-meta'><span>{html.escape(summary)}</span></div>
-            <div class='card-meta'><span class='search-pill' style='margin:0'>{source}</span>
+            <div class='card-meta'><span class='search-pill' style='margin:0'>{html.escape(category)}</span>
+              <span class='search-pill' style='margin:0'>{source}</span>
               <span>Similarity {candidate['score']:.2f}</span></div>
             <div class='score-row' style='color:{color}'>
               <span>{html.escape(level)}</span><span>AI fit {ai_score if ai_score is not None else '–'}/100</span>
@@ -724,7 +729,10 @@ def show_comparison(comparison: Comparison, label_a: str, label_b: str) -> None:
     ]:
         if questions:
             col.markdown(f"**Ask {label}**  \n" + "  \n".join(f"• {q}" for q in questions))
-    st.caption("“Not shown” means the CV does not mention it. The AI suggests; you decide.")
+    st.caption(
+        "The AI read the two CVs in both orders and only names a winner when both readings agree. "
+        "“Not shown” means the CV does not mention it. The AI suggests; you decide."
+    )
 
 
 def compare_box(candidates: list[dict]) -> None:
@@ -807,19 +815,48 @@ def find_candidates_tab() -> None:
 
     compare_box(candidates)
 
-    head, top_col = st.columns([5, 2.2], vertical_alignment="center")
+    head, filters_col, top_col = st.columns([4, 1.25, 2.2], vertical_alignment="center")
+    active_filters = sum(
+        [
+            st.session_state.get("cand_category", ALL_CATEGORIES) != ALL_CATEGORIES,
+            st.session_state.get("cand_min_fit", 0) > 0,
+        ]
+    )
+    with filters_col.popover(
+        f"Filters ({active_filters})" if active_filters else "Filters",
+        icon=":material/tune:",
+        key="candidate_filters",
+        width="stretch",
+    ):
+        counts = Counter(cv.get("category") for cv in candidates)
+        category = st.selectbox(
+            "Category",
+            [ALL_CATEGORIES, *CATEGORIES],
+            format_func=lambda c: c if c == ALL_CATEGORIES else f"{c} ({counts[c]})",
+            help="Job family the AI assigned from each candidate's experience.",
+            key="cand_category",
+        )
+        min_fit = st.slider(
+            "Minimum AI fit", 0, 100, 0, 5,
+            help="Good ≥ 50 · Strong ≥ 75", key="cand_min_fit",
+        )
+    filtered = filter_candidates(
+        candidates, None if category == ALL_CATEGORIES else category, min_fit
+    )
     head.html(
-        f"<div class='matches-head'>{icon('cards', 26)}{len(candidates)} candidates</div>"
+        f"<div class='matches-head'>{icon('cards', 26)}"
+        + (f"{len(filtered)} of {len(candidates)}" if active_filters else str(len(candidates)))
+        + " candidates</div>"
     )
     show_top = top_col.segmented_control(
         "Show top", SHOW_TOP, default=10, key="show_top", width="stretch"
     ) or 10
-    shown = candidates[:show_top]
+    if not filtered:
+        st.info("No candidates match these filters. Try another category or a lower minimum AI fit.")
+    shown = filtered[:show_top]
     for start in range(0, len(shown), 4):
         cols = st.columns(4, gap="medium")
-        for col, (index, candidate) in zip(
-            cols, enumerate(shown[start : start + 4], start=start)
-        ):
+        for col, (index, candidate) in zip(cols, shown[start : start + 4]):
             with col:
                 candidate_card(candidate, index)
 

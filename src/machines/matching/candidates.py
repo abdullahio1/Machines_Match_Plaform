@@ -27,6 +27,18 @@ def match_candidates(query_text: str, top_k: int = 50, min_score: float = 0.0) -
     return ranked
 
 
+def filter_candidates(
+    candidates: list[dict], category: str | None = None, min_fit: int = 0
+) -> list[tuple[int, dict]]:
+    """Category and minimum AI fit filters (M3-5). Keeps each candidate's rank so labels stay stable."""
+    return [
+        (rank, cv)
+        for rank, cv in enumerate(candidates)
+        if (category is None or cv.get("category") == category)
+        and (cv.get("ai_score") or 0) >= min_fit
+    ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Find candidates for a job ad or search term")
     parser.add_argument("query", help="Job ad text or search term")
@@ -38,7 +50,7 @@ def main() -> None:
         print("No matching candidates found.")
     for i, candidate in enumerate(candidates, 1):
         titles = ", ".join(job["title"] for job in candidate.get("experience") or [])
-        print(f"\n{i}. Candidate {i} ({candidate.get('source')})")
+        print(f"\n{i}. Candidate {i} ({candidate.get('category')}, {candidate.get('source')})")
         print(f"   AI fit {candidate['ai_score']}/100 · similarity {candidate['score']:.3f}")
         print(f"   {candidate.get('ai_summary', '-')}")
         print(f"   Roles: {titles or '-'}")
