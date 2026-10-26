@@ -16,9 +16,9 @@ import streamlit as st
 from machines.config import get_settings
 from machines.cv_llm import embedding_text, extract_cv
 from machines.cv_reader import read_cv
-from machines.ingestion.store import upload_cv_pdf, upsert_cvs
+from machines.ingestion.store import cv_pdf_url, upload_cv_pdf, upsert_cvs
 from machines.matching.candidate_agent import CATEGORIES, Comparison, assess_candidates, compare_candidates
-from machines.matching.candidates import filter_candidates, match_candidates
+from machines.matching.candidates import accepted_contact, filter_candidates, match_candidates
 from machines.matching.jobs import match_cv
 from machines.matching.skill_gap import compare_skills
 from machines.models import CandidateCV, Education, Experience
@@ -117,6 +117,11 @@ SEARCH_CSS = """
 /* Scroll targets stop below the sticky nav bar (static on phones) */
 [class*="st-key-anchor_"] { scroll-margin-top:5.5rem; }
 @media (max-width: 760px) { [class*="st-key-anchor_"] { scroll-margin-top:1rem; } }
+/* Contact details of an accepted candidate (M3-8) */
+[class*="st-key-contact_"] { padding:.75rem .9rem; border-radius:12px; background:#062822; border:1px solid #2ee6a666; gap:.45rem; }
+.mm-contact-head { color:#2ee6a6; font-size:.75rem; font-weight:700; letter-spacing:.05em; text-transform:uppercase; }
+.mm-contact-name { color:#eef3ff; font-weight:700; font-size:1.02rem; margin:.15rem 0; }
+.mm-contact a { color:#5aa8ff; overflow-wrap:anywhere; }
 /* Bottom bar: filters above the input */
 .mm-chips { display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; color:#6f82a5; font-size:.8rem; }
 </style>
@@ -618,6 +623,7 @@ def _show_candidate_cv(candidate: dict, index: int) -> None:
         f"AI fit {candidate.get('ai_score', '–')}/100 · similarity {candidate['score']:.2f} · "
         f"{_category(candidate)} · {'Kaggle dataset' if candidate.get('source') == 'kaggle' else 'Uploaded on the platform'}"
     )
+    _contact_block(candidate["id"], "dialog")
     if candidate.get("ai_summary"):
         st.markdown(candidate["ai_summary"])
     meets_col, missing_col = st.columns(2)
@@ -670,6 +676,44 @@ def _compare_toggle(candidate: dict) -> None:
     st.checkbox("Compare", key=key, disabled=full and not st.session_state.get(key))
 
 
+def _accept(cv_id: str) -> None:
+    # Name, email and pdf live only here, never in the candidate dicts that go to the AI agent
+    st.session_state.setdefault("accepted", {})[cv_id] = accepted_contact(cv_id)
+
+
+def _accept_button(candidate: dict) -> None:
+    if candidate["id"] not in st.session_state.get("accepted", {}):
+        st.button(
+            "Accept",
+            key=f"accept_{candidate['id']}",
+            icon=":material/how_to_reg:",
+            help="Shows the candidate's name, email and, if they shared it, their original CV.",
+            on_click=_accept,
+            args=(candidate["id"],),
+        )
+
+
+def _contact_block(cv_id: str, where: str) -> None:
+    """Name, email and original CV of an accepted candidate (M3-8); nothing for the others."""
+    contact = st.session_state.get("accepted", {}).get(cv_id)
+    if not contact:
+        return
+    with st.container(key=f"contact_{where}_{cv_id}"):
+        email = contact.get("email")
+        st.html(
+            "<div class='mm-contact'><div class='mm-contact-head'>✓ Accepted</div>"
+            f"<div class='mm-contact-name'>{html.escape(contact.get('name') or 'No name given')}</div>"
+            + (f"<a href='mailto:{html.escape(email, quote=True)}'>{html.escape(email)}</a>" if email else "No email given")
+            + "</div>"
+        )
+        if contact.get("pdf"):
+            st.link_button(
+                "Original CV", cv_pdf_url(contact["pdf"]), key=f"pdf_{where}_{cv_id}", icon=":material/picture_as_pdf:"
+            )
+        else:
+            st.caption("The candidate did not share their original CV.")
+
+
 def _top_candidate_card(item: tuple[int, dict]) -> None:
     index, candidate = item
     with st.container(key=f"topcard_{candidate['id']}"):
@@ -685,10 +729,13 @@ def _top_candidate_card(item: tuple[int, dict]) -> None:
             f"<div class='mm-meta'><span style='color:#f5b544'>✗ Missing {len(candidate.get('missing') or [])}</span></div>"
             f"<div class='mm-pills'>{_pills(candidate.get('missing') or [], 'miss')}</div>"
         )
+        _contact_block(candidate["id"], "card")
         with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
             _compare_toggle(candidate)
-            if st.button("View anonymous CV", key=f"cv_{candidate['id']}", icon=":material/description:", type="primary"):
-                _show_candidate_cv(candidate, index)
+            with st.container(horizontal=True, horizontal_alignment="right", width="content"):
+                _accept_button(candidate)
+                if st.button("View CV", key=f"cv_{candidate['id']}", icon=":material/description:", type="primary"):
+                    _show_candidate_cv(candidate, index)
 
 
 def _candidate_card(item: tuple[int, dict]) -> None:
@@ -703,10 +750,13 @@ def _candidate_card(item: tuple[int, dict]) -> None:
             f"<div class='mm-skills'><span class='ok'>✓ {len(candidate.get('matched') or [])} requirements met</span><br>"
             f"<span class='miss'>✗ {len(candidate.get('missing') or [])} missing</span></div>"
         )
+        _contact_block(candidate["id"], "card")
         with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
             _compare_toggle(candidate)
-            if st.button("View CV", key=f"cv_{candidate['id']}"):
-                _show_candidate_cv(candidate, index)
+            with st.container(horizontal=True, horizontal_alignment="right", width="content", gap="small"):
+                _accept_button(candidate)
+                if st.button("View CV", key=f"cv_{candidate['id']}"):
+                    _show_candidate_cv(candidate, index)
 
 
 RATING_ICONS = {"strong": "✅ Strong", "partial": "🟡 Partial", "not shown": "❌ Not shown"}
@@ -855,7 +905,7 @@ def _candidates_chat(chat: dict) -> None:
         _robot_says(
             f"I compared your ad with candidates who joined the pool and ranked the best **{len(candidates)}**. "
             + (f"**{len(filtered)}** of them match your filters. " if len(filtered) < len(candidates) else "")
-            + "Names and contact details stay hidden."
+            + "Names and contact details stay hidden until you accept a candidate."
         )
     if compare:
         _comparison_dialog(chat, ad_text, *_picked(candidates))

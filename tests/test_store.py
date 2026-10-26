@@ -20,3 +20,21 @@ def test_upload_cv_pdf_uses_hash_name(monkeypatch):
 
     assert store.upload_cv_pdf(cv, b"%PDF") == "abc123.pdf"
     assert container.uploads == [("abc123.pdf", b"%PDF", True, "application/pdf")]
+
+
+def test_cv_pdf_url_is_read_only_and_short_lived(monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+
+    from azure.storage.blob import ContainerClient
+
+    # A fake account; SAS links are signed locally, so nothing connects
+    container = ContainerClient.from_connection_string(
+        "DefaultEndpointsProtocol=https;AccountName=acct;AccountKey=a2V5;EndpointSuffix=core.windows.net", "cvs"
+    )
+    monkeypatch.setattr(store, "blob_container", lambda: container)
+
+    url = urlparse(store.cv_pdf_url("abc123.pdf"))
+    query = parse_qs(url.query)
+    assert url.path == "/cvs/abc123.pdf"
+    assert query["sp"] == ["r"]
+    assert "se" in query and "sig" in query
