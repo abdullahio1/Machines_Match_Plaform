@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     )
     azure_openai_api_key: SecretStr | None = None
     chat_deployment: str = "gpt-5.4"
+    # Reasoning model for compare_candidates() only; unset = chat_deployment
+    compare_deployment: str | None = None
     embedding_deployment: str = "text-embedding-3-small"
     embedding_dimensions: int = 1536
 

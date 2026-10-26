@@ -96,16 +96,25 @@ def _cv_json(cv: dict) -> str:
     return json.dumps({f: cv.get(f) for f in CV_FIELDS}, ensure_ascii=False)
 
 
-def _parse(system: str, user: str, response_format: type[BaseModel]) -> BaseModel:
+def _parse(
+    system: str,
+    user: str,
+    response_format: type[BaseModel],
+    model: str | None = None,
+    reasoning_effort: str | None = None,
+) -> BaseModel:
+    # reasoning_effort is only sent to the reasoning deployment that compare_candidates() uses
+    extra = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
     choice = (
         openai_client()
         .chat.completions.parse(
-            model=get_settings().chat_deployment,
+            model=model or get_settings().chat_deployment,
             messages=[
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
             response_format=response_format,
+            **extra,
         )
         .choices[0]
     )
@@ -125,6 +134,13 @@ def _compare_once(ad_text: str, a: dict, b: dict) -> Comparison:
         f"JOB AD:\n{ad_text[:MAX_EMBED_CHARS]}\n\n"
         f"CANDIDATE A: {_cv_json(a)}\n\nCANDIDATE B: {_cv_json(b)}"
     )
+    # A reasoning model is far less swayed by which CV comes first (Li et al. 2026)
+    settings = get_settings()
+    if settings.compare_deployment:
+        return _parse(
+            COMPARE_PROMPT, user, Comparison,
+            model=settings.compare_deployment, reasoning_effort="high",
+        )
     return _parse(COMPARE_PROMPT, user, Comparison)
 
 
