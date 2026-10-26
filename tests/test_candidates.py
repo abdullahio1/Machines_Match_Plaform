@@ -25,12 +25,19 @@ def test_ranks_best_first_with_match_level(fake_search):
     result = candidates.match_candidates("data engineer", top_k=50)
     assert [c["id"] for c in result] == ["b", "a", "c"]
     assert result[0]["match_level"] == "Strong match"
-    assert fake_search == [("data engineer", 50)]
+    # The whole pool is scored, not just the top 50
+    assert fake_search == [("data engineer", candidates.POOL_SIZE)]
 
 
 def test_min_score_and_top_k(fake_search):
     result = candidates.match_candidates("data engineer", top_k=1, min_score=0.3)
     assert [c["id"] for c in result] == ["b"]
+
+
+def test_keyword_hits_move_candidates_up(fake_search):
+    result = candidates.match_candidates("data engineer", ["SQL"], top_k=50)
+    assert [c["id"] for c in result] == ["a", "b", "c"]
+    assert result[0]["keyword_hits"] == ["SQL"]
 
 
 def test_empty_query_is_rejected(fake_search):

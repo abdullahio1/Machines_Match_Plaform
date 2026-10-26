@@ -60,3 +60,24 @@ def search_top_jobs(jobs, top_k=5):
 
     # Return only the top results
     return ranked_jobs[:top_k]
+
+
+RRF_K = 60  # the usual Reciprocal Rank Fusion constant; damps the gaps between the first few ranks
+
+
+def _ranks(values: list) -> list[int]:
+    # 1 = best; equal values share a rank, so ties never favour one candidate
+    return [1 + sum(other > value for other in values) for value in values]
+
+
+def hybrid_rank(candidates: list[dict]) -> list[dict]:
+    """Reciprocal Rank Fusion of the vector `score` and the number of `keyword_hits` (M3-9).
+
+    Ranks rather than raw scores are fused, so the two scales never need to be made comparable.
+    Each candidate gets `hybrid_score`; equal scores keep the input order.
+    """
+    vector = _ranks([cv["score"] for cv in candidates])
+    keyword = _ranks([len(cv["keyword_hits"]) for cv in candidates])
+    for cv, v, k in zip(candidates, vector, keyword):
+        cv["hybrid_score"] = 1 / (RRF_K + v) + 1 / (RRF_K + k)
+    return sorted(candidates, key=lambda cv: cv["hybrid_score"], reverse=True)

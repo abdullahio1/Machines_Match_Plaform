@@ -2,7 +2,8 @@
 
 Find jobs: a typed job title is the search term (M2-1); an attached CV (plus an optional second PDF as
 cover letter) goes through extraction and review first (M2-2, M2-3). Find candidates: the typed text
-and/or an attached PDF is the job ad (M3-1, M3-3), with filters (M3-5) and a two-candidate comparison (M3-7).
+and/or an attached PDF is the job ad (M3-1, M3-3); the employer checks the proposed keywords (M3-9) before the
+search, then gets filters (M3-5) and a two-candidate comparison (M3-7).
 The input is a search box, not a conversation.
 """
 
@@ -20,6 +21,7 @@ from machines.ingestion.store import upload_cv_pdf, upsert_cvs
 from machines.matching.candidate_agent import CATEGORIES, Comparison, assess_candidates, compare_candidates
 from machines.matching.candidates import filter_candidates, match_candidates
 from machines.matching.jobs import match_cv
+from machines.matching.keywords import extract_keywords
 from machines.matching.skill_gap import compare_skills
 from machines.models import CandidateCV, Education, Experience
 
@@ -589,6 +591,27 @@ def _jobs_chat(chat: dict) -> None:
 # --- Find candidates -------------------------------------------------------------------------
 
 
+def _review_keywords(proposed: list[str]) -> list[str] | None:
+    """The proposed keywords as editable chips; returns the edited list once the employer searches."""
+    with st.form("review_keywords", border=False):
+        keywords = st.multiselect(
+            "Keywords",
+            proposed,
+            default=proposed,
+            accept_new_options=True,
+            placeholder="Type a keyword and press Enter",
+            help="Matched word for word, ignoring case. Write them the way CVs would, e.g. both “SQL” and “databaser”. "
+            "Don't add citizenship, gender, age or other personal traits: screening on them can be discrimination.",
+        )
+        searched = st.form_submit_button("Search candidates", type="primary", icon=":material/search:")
+    return keywords if searched else None
+
+
+def _keywords_found(candidate: dict) -> str:
+    total = len(st.session_state.candidates_chat.get("keywords") or [])
+    return f"{len(candidate.get('keyword_hits') or [])}/{total} keywords"
+
+
 def _candidate_label(index: int) -> str:
     # Anonymous label; the real name stays hidden (M3-8)
     return f"Candidate {index + 1}"
@@ -615,7 +638,7 @@ def _fit(candidate: dict) -> str:
 def _show_candidate_cv(candidate: dict, index: int) -> None:
     st.subheader(_candidate_label(index))
     st.caption(
-        f"AI fit {candidate.get('ai_score', '–')}/100 · similarity {candidate['score']:.2f} · "
+        f"AI fit {candidate.get('ai_score', '–')}/100 · similarity {candidate['score']:.2f} · {_keywords_found(candidate)} · "
         f"{_category(candidate)} · {'Kaggle dataset' if candidate.get('source') == 'kaggle' else 'Uploaded on the platform'}"
     )
     if candidate.get("ai_summary"):
@@ -625,6 +648,8 @@ def _show_candidate_cv(candidate: dict, index: int) -> None:
         meets_col.markdown("**Meets**  \n" + "  \n".join(f"✅ {m}" for m in candidate["matched"]))
     if candidate.get("missing"):
         missing_col.markdown("**Missing**  \n" + "  \n".join(f"❌ {m}" for m in candidate["missing"]))
+    if candidate.get("keyword_hits"):
+        st.markdown(f"**Keywords found**  \n{', '.join(candidate['keyword_hits'])}")
     with st.container(height=420, border=True):
         if candidate.get("profile"):
             st.markdown(f"**Profile**  \n{candidate['profile']}")
@@ -677,7 +702,7 @@ def _top_candidate_card(item: tuple[int, dict]) -> None:
             f"<div class='mm-card-head'><span class='mm-badge'>★ Top candidate</span>{_fit(candidate)}</div>"
             f"<div class='mm-top-title'>{_candidate_label(index)}</div>"
             f"<div class='mm-meta'><b>{html.escape(_roles(candidate))}</b></div>"
-            f"<div class='mm-pills'>{_pills([_category(candidate)])}</div>"
+            f"<div class='mm-pills'>{_pills([_category(candidate), _keywords_found(candidate)])}</div>"
             f"{_bar((candidate.get('ai_score') or 0) / 100)}"
             f"<p style='color:#d7e3fd;margin:.8rem 0'>{html.escape(candidate.get('ai_summary') or '')}</p>"
             f"<div class='mm-meta'><span style='color:#2ee6a6'>✓ Meets {len(candidate.get('matched') or [])} requirements</span></div>"
@@ -698,7 +723,7 @@ def _candidate_card(item: tuple[int, dict]) -> None:
         st.html(
             f"<div class='mm-card-head'><span class='mm-pill'>{_candidate_label(index)}</span>{_fit(candidate)}</div>"
             f"<div class='mm-card-title'>{html.escape(_roles(candidate))}</div>"
-            f"<div class='mm-pills'>{_pills([_category(candidate)])}</div>"
+            f"<div class='mm-pills'>{_pills([_category(candidate), _keywords_found(candidate)])}</div>"
             f"<div class='mm-meta'>{html.escape(summary[:160])}{'…' if len(summary) > 160 else ''}</div>"
             f"<div class='mm-skills'><span class='ok'>✓ {len(candidate.get('matched') or [])} requirements met</span><br>"
             f"<span class='miss'>✗ {len(candidate.get('missing') or [])} missing</span></div>"
@@ -828,10 +853,35 @@ def _candidates_chat(chat: dict) -> None:
     if not ad_text:
         _robot_says("I couldn't read any text from that PDF. Try pasting the ad as text instead.")
         return
+    if "keywords" not in chat:
+        with st.chat_message("assistant", avatar=AVATAR):
+            with st.status(":shimmer[Picking keywords from your ad]", type="step") as step:
+                chat["keywords"] = extract_keywords(ad_text)
+                step.update(label=f"Picked {len(chat['keywords'])} keywords", state="complete")
+        chat["scroll"] = "keywords"
+    searched = "candidates" in chat
+    with st.container(key="anchor_keywords"), st.chat_message("assistant", avatar=AVATAR):
+        if not searched:
+            st.markdown(
+                "These are the keywords I'll look for word for word in every CV, like an ATS does. "
+                "Remove any that don't matter and add any I missed, then I'll search."
+            )
+        with st.expander("Keywords" if searched else "Check the keywords", expanded=not searched):
+            keywords = _review_keywords(chat["keywords"])
+    if keywords is not None:
+        chat["keywords"] = keywords
+        # A new keyword list means a new search, so drop the old results, comparison and ticks
+        for key in ("candidates", "comparison", "shown"):
+            chat.pop(key, None)
+        for key in [k for k in st.session_state if str(k).startswith("pick_")]:
+            del st.session_state[key]
+    elif not searched:
+        return
+
     if "candidates" not in chat:
         with st.chat_message("assistant", avatar=AVATAR):
             with st.status(":shimmer[Searching the candidate pool]", type="step") as step:
-                candidates = match_candidates(ad_text, top_k=MAX_CANDIDATES)
+                candidates = match_candidates(ad_text, chat["keywords"], top_k=MAX_CANDIDATES)
                 step.update(label=f"Found {len(candidates)} candidates", state="complete")
             if candidates:
                 with st.status(f":shimmer[Reading the top {len(candidates)} CVs against your ad]", type="step") as step:
@@ -853,7 +903,8 @@ def _candidates_chat(chat: dict) -> None:
     shown = chat.get("shown", DEFAULT_PAGE_SIZE)
     with st.container(key="anchor_results"):
         _robot_says(
-            f"I compared your ad with candidates who joined the pool and ranked the best **{len(candidates)}**. "
+            f"I compared your ad with candidates who joined the pool, by meaning and by your keywords, "
+            f"and ranked the best **{len(candidates)}**. "
             + (f"**{len(filtered)}** of them match your filters. " if len(filtered) < len(candidates) else "")
             + "Names and contact details stay hidden."
         )
