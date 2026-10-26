@@ -2,11 +2,13 @@
 
 Find jobs: a typed job title is the search term (M2-1); an attached CV (plus an optional second PDF as
 cover letter) goes through extraction and review first (M2-2, M2-3). Find candidates: the typed text
-and/or an attached PDF is the job ad (M3-1). The input is a search box, not a conversation.
+and/or an attached PDF is the job ad (M3-1, M3-3), with filters (M3-5) and a two-candidate comparison (M3-7).
+The input is a search box, not a conversation.
 """
 
 import html
 import io
+from collections import Counter
 from pathlib import Path
 
 import streamlit as st
@@ -15,8 +17,8 @@ from machines.config import get_settings
 from machines.cv_llm import embedding_text, extract_cv
 from machines.cv_reader import read_cv
 from machines.ingestion.store import upload_cv_pdf, upsert_cvs
-from machines.matching.candidate_agent import assess_candidates
-from machines.matching.candidates import match_candidates
+from machines.matching.candidate_agent import CATEGORIES, Comparison, assess_candidates, compare_candidates
+from machines.matching.candidates import filter_candidates, match_candidates
 from machines.matching.jobs import match_cv
 from machines.matching.skill_gap import compare_skills
 from machines.models import CandidateCV, Education, Experience
@@ -115,6 +117,9 @@ SEARCH_CSS = """
 /* Scroll targets stop below the sticky nav bar (static on phones) */
 [class*="st-key-anchor_"] { scroll-margin-top:5.5rem; }
 @media (max-width: 760px) { [class*="st-key-anchor_"] { scroll-margin-top:1rem; } }
+/* Compare two candidates */
+.st-key-compare_panel details { border:1px solid #2d476b !important; border-radius:16px; background:linear-gradient(180deg, #0f1f38, #0b1a30); }
+.st-key-compare_panel summary { color:#eef3ff !important; font-weight:650; }
 /* Bottom bar: filters above the input */
 .mm-chips { display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; color:#6f82a5; font-size:.8rem; }
 </style>
@@ -614,7 +619,7 @@ def _show_candidate_cv(candidate: dict, index: int) -> None:
     st.subheader(_candidate_label(index))
     st.caption(
         f"AI fit {candidate.get('ai_score', '–')}/100 · similarity {candidate['score']:.2f} · "
-        f"{'Kaggle dataset' if candidate.get('source') == 'kaggle' else 'Uploaded on the platform'}"
+        f"{_category(candidate)} · {'Kaggle dataset' if candidate.get('source') == 'kaggle' else 'Uploaded on the platform'}"
     )
     if candidate.get("ai_summary"):
         st.markdown(candidate["ai_summary"])
@@ -647,16 +652,23 @@ def _show_candidate_cv(candidate: dict, index: int) -> None:
                 st.markdown(f"- {project}")
 
 
+def _category(candidate: dict) -> str:
+    # Job family the AI agent assigned while scoring (M3-5)
+    return candidate.get("category") or "Uncategorised"
+
+
 def _roles(candidate: dict) -> str:
     return ", ".join(job["title"] for job in candidate.get("experience") or []) or "No roles listed"
 
 
-def _top_candidate_card(candidate: dict) -> None:
+def _top_candidate_card(item: tuple[int, dict]) -> None:
+    index, candidate = item
     with st.container(key=f"topcard_{candidate['id']}"):
         st.html(
             f"<div class='mm-card-head'><span class='mm-badge'>★ Top candidate</span>{_fit(candidate)}</div>"
-            f"<div class='mm-top-title'>{_candidate_label(0)}</div>"
+            f"<div class='mm-top-title'>{_candidate_label(index)}</div>"
             f"<div class='mm-meta'><b>{html.escape(_roles(candidate))}</b></div>"
+            f"<div class='mm-pills'>{_pills([_category(candidate)])}</div>"
             f"{_bar((candidate.get('ai_score') or 0) / 100)}"
             f"<p style='color:#d7e3fd;margin:.8rem 0'>{html.escape(candidate.get('ai_summary') or '')}</p>"
             f"<div class='mm-meta'><span style='color:#2ee6a6'>✓ Meets {len(candidate.get('matched') or [])} requirements</span></div>"
@@ -666,7 +678,7 @@ def _top_candidate_card(candidate: dict) -> None:
         )
         with st.container(horizontal=True, horizontal_alignment="right"):
             if st.button("View anonymous CV", key=f"cv_{candidate['id']}", icon=":material/description:", type="primary"):
-                _show_candidate_cv(candidate, 0)
+                _show_candidate_cv(candidate, index)
 
 
 def _candidate_card(item: tuple[int, dict]) -> None:
@@ -676,6 +688,7 @@ def _candidate_card(item: tuple[int, dict]) -> None:
         st.html(
             f"<div class='mm-card-head'><span class='mm-pill'>{_candidate_label(index)}</span>{_fit(candidate)}</div>"
             f"<div class='mm-card-title'>{html.escape(_roles(candidate))}</div>"
+            f"<div class='mm-pills'>{_pills([_category(candidate)])}</div>"
             f"<div class='mm-meta'>{html.escape(summary[:160])}{'…' if len(summary) > 160 else ''}</div>"
             f"<div class='mm-skills'><span class='ok'>✓ {len(candidate.get('matched') or [])} requirements met</span><br>"
             f"<span class='miss'>✗ {len(candidate.get('missing') or [])} missing</span></div>"
@@ -684,23 +697,97 @@ def _candidate_card(item: tuple[int, dict]) -> None:
             _show_candidate_cv(candidate, index)
 
 
+RATING_ICONS = {"strong": "✅ Strong", "partial": "🟡 Partial", "not shown": "❌ Not shown"}
+
+
+def _show_comparison(comparison: Comparison, label_a: str, label_b: str) -> None:
+    winner = {"A": label_a, "B": label_b}.get(comparison.verdict)
+    if winner:
+        st.success(f"**{winner} is likely the better match for this job.**", icon=":material/balance:")
+    else:
+        st.info("**Too close to call.** Compare the evidence below.", icon=":material/balance:")
+    st.markdown(comparison.reason.replace("Candidate A", label_a).replace("Candidate B", label_b))
+    st.dataframe(
+        [
+            {"Requirement": check.requirement, label_a: RATING_ICONS[check.a], label_b: RATING_ICONS[check.b]}
+            for check in comparison.requirements
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+    ask_a_col, ask_b_col = st.columns(2)
+    for col, label, questions in [(ask_a_col, label_a, comparison.ask_a), (ask_b_col, label_b, comparison.ask_b)]:
+        if questions:
+            col.markdown(f"**Ask {label}**  \n" + "  \n".join(f"• {q}" for q in questions))
+    st.caption(
+        "The AI read the two CVs in both orders and only names a winner when both readings agree. "
+        "“Not shown” means the CV does not mention it. The AI suggests; you decide."
+    )
+
+
+def _compare_box(chat: dict, ad_text: str) -> None:
+    candidates = chat["candidates"]
+    indexes = list(range(len(candidates)))
+    with (
+        st.container(key="compare_panel"),
+        st.expander("Compare two candidates", icon=":material/compare_arrows:"),
+    ):
+        a_col, b_col, button_col = st.columns([2, 2, 1.3], vertical_alignment="bottom")
+        a = a_col.selectbox("First candidate", indexes, index=0, format_func=_candidate_label, key="compare_a")
+        b = b_col.selectbox(
+            "Second candidate", indexes, index=min(1, len(indexes) - 1), format_func=_candidate_label, key="compare_b"
+        )
+        if button_col.button(
+            "Compare", type="primary", icon=":material/balance:", disabled=a == b, width="stretch", key="compare"
+        ):
+            with st.spinner("Comparing the two CVs against your ad…"):
+                chat["comparison"] = (a, b, compare_candidates(ad_text, candidates[a], candidates[b]))
+        if "comparison" in chat:
+            a, b, comparison = chat["comparison"]
+            _show_comparison(comparison, _candidate_label(a), _candidate_label(b))
+
+
+ALL_CATEGORIES = "All categories"
+CANDIDATE_FILTER_DEFAULTS = {"cand_category": ALL_CATEGORIES, "cand_min_fit": 0}
+
+
+def _candidates_bottom_bar(candidates: list[dict] | None):
+    with st.bottom:
+        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+            with st.popover("Filters", icon=":material/tune:"):
+                counts = Counter(cv.get("category") for cv in candidates or [])
+                st.selectbox(
+                    "Category",
+                    [ALL_CATEGORIES, *CATEGORIES],
+                    format_func=lambda c: f"{c} ({counts[c]})" if candidates and c != ALL_CATEGORIES else c,
+                    help="Job family the AI assigned from each candidate's experience.",
+                    key="cand_category",
+                )
+                st.slider("Minimum AI fit", 0, 100, step=5, key="cand_min_fit", help="Good ≥ 50 · Strong ≥ 75")
+            chips = [st.session_state.cand_category, f"Min AI fit {st.session_state.cand_min_fit}"]
+            st.html(f"<div class='mm-chips'>{_pills(chips)}</div>")
+        return st.chat_input(
+            "Paste the job ad or requirements, or attach it as a PDF",
+            accept_file=True,
+            file_type=["pdf"],
+            key="candidates_input",
+        )
+
+
 def find_candidates_page() -> None:
     st.html(SEARCH_CSS)
+    # Re-assign the filter keys so they survive visits to other pages, where the widgets aren't drawn
+    for key, default in CANDIDATE_FILTER_DEFAULTS.items():
+        st.session_state[key] = st.session_state.get(key, default)
     chat = st.session_state.setdefault("candidates_chat", {})
     _candidates_chat(chat)
     _scroll_to_pending(chat)
 
 
 def _candidates_chat(chat: dict) -> None:
-    with st.bottom:
-        prompt = st.chat_input(
-            "Paste the job ad or requirements, or attach it as a PDF",
-            accept_file=True,
-            file_type=["pdf"],
-            key="candidates_input",
-        )
+    prompt = _candidates_bottom_bar(chat.get("candidates"))
     if prompt:
-        chat.clear()
+        chat.clear()  # also drops the last comparison
         files = prompt.files if "files" in prompt and prompt.files else []
         chat["query"] = {
             "text": prompt.text.strip(),
@@ -743,17 +830,27 @@ def _candidates_chat(chat: dict) -> None:
     if not candidates:
         _robot_says("**No candidates matched.** Try describing the role in more detail.")
         return
+    category = st.session_state.cand_category
+    # Filters run on the loaded top 50 and keep each candidate's rank, so labels match the compare box
+    filtered = filter_candidates(
+        candidates, None if category == ALL_CATEGORIES else category, st.session_state.cand_min_fit
+    )
     shown = chat.get("shown", DEFAULT_PAGE_SIZE)
     with st.container(key="anchor_results"):
         _robot_says(
             f"I compared your ad with candidates who joined the pool and ranked the best **{len(candidates)}**. "
-            "Names and contact details stay hidden."
+            + (f"**{len(filtered)}** of them match your filters. " if len(filtered) < len(candidates) else "")
+            + "Names and contact details stay hidden."
         )
-    _top_candidate_card(candidates[0])
-    visible = list(enumerate(candidates[: 1 + shown]))[1:]
+    _compare_box(chat, ad_text)
+    if not filtered:
+        _robot_says("**No candidates match these filters.** Try another category or a lower minimum AI fit.")
+        return
+    _top_candidate_card(filtered[0])
+    visible = filtered[1 : 1 + shown]
     if visible:
-        st.html(f"<div class='mm-section'>More candidates <span class='mm-pill'>{len(candidates) - 1}</span></div>")
+        st.html(f"<div class='mm-section'>More candidates <span class='mm-pill'>{len(filtered) - 1}</span></div>")
         _loaded_batches(visible, DEFAULT_PAGE_SIZE, _candidate_card, "candidates")
-    left = len(candidates) - 1 - len(visible)
+    left = len(filtered) - 1 - len(visible)
     if left:
         _load_more(chat, shown, DEFAULT_PAGE_SIZE, left, key="load_more_candidates")
