@@ -59,3 +59,14 @@ def test_filter_by_min_fit_and_category_together():
 
 def test_no_filters_keep_everyone():
     assert len(candidates.filter_candidates(CANDIDATES)) == 4
+
+
+def test_accepted_contact_returns_only_name_email_pdf(monkeypatch):
+    class FakeContainer:
+        def read_item(self, item, partition_key):
+            assert item == partition_key == "a"
+            return {"id": "a", "name": "Jane Doe", "email": "jane@example.com", "pdf": "a.pdf",
+                    "skills": ["SQL"], "embedding": [0.1]}
+
+    monkeypatch.setattr(candidates, "cosmos_container", lambda name: FakeContainer())
+    assert candidates.accepted_contact("a") == {"name": "Jane Doe", "email": "jane@example.com", "pdf": "a.pdf"}
