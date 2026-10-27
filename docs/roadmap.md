@@ -29,7 +29,7 @@ The candidate pool starts from a **Kaggle CV dataset** loaded through an ETL pip
 
 - Authentication, roles, and access control (SEC-01, SEC-02, SEC-03).
 - Applications / `fact_application`, shortlists, hiring status (EMP-02, EMP-08).
-- Lens 3 analytics and the AI analyst (AN-01 to AN-10).
+- Lens 3 analytics and the AI analyst (AN-01 to AN-10), planned as M7 after the MVP.
 - SQL warehouse tables and analytical Gold tables (DE-05, DE-07). Databricks is used only for the Kaggle CV ETL (M1).
 
 ## Priority legend
@@ -59,7 +59,7 @@ Three parallel tracks keep people from blocking each other. Assign one person to
 | **M2 — Job Seeker lens**                   | Nordin                                      |
 | **M3 — Employer lens**                     | Ghazaleh                                    |
 | **M6 — Streamlit redesign**                | Nordin                                      |
-| M4, M5                                     | To be decided                               |
+| M4, M5, M7                                 | To be decided                               |
 
 ## Architecture (MVP)
 
@@ -101,6 +101,7 @@ M6 was added after the original plan, so it is numbered last but runs before M4 
 | **M6 — Streamlit redesign**      | Days 3–4 | Both lenses live in one designed app (Machines Match): a landing page and chat-style search pages.     |
 | **M4 — Integration & hardening** | Day 4    | Both lenses work end to end, are tested, and are documented.                                            |
 | **M5 — MVP demo**                | Day 5    | Demo script rehearsed, buffer for fixes.                                                                |
+| **M7 — Insights (Lens 3)**       | After the MVP | Analysts see platform activity, matching activity and skills demand on the Insights page, and can ask an AI analyst about them. |
 
 ### M0 — Foundation (Day 1)
 
@@ -165,7 +166,19 @@ The app becomes **Machines Match**: a landing page plus one chat-style search pa
 | M6-4 | **Chat-style Find jobs page** (`search.py`): the robot greets with suggestions; the bottom bar holds the filters (region, minimum match, remote, jobs per load) and one input that takes a job title or a CV (a second PDF is the cover letter). The CV review, search steps, top match, job grid and Load more appear as the robot's replies. | P1 | C | JS-01, JS-03, JS-04 | M2-1 to M2-9 work on the new page. |
 | M6-5 | **Chat-style Find candidates page:** the same pattern for employers. The filters (M3-5) sit in the bottom bar, cards show the category, and the employer ticks two cards to compare them: a Compare button appears in the bottom bar and the result opens in a modal (M3-7). | P1 | C | EMP-01, EMP-05, EMP-06 | M3-1 to M3-7 work on the new page. |
 | M6-6 | **Merge the redesign into `main`:** rebase `streamlit-redesign` onto `main`, open the PR, and tell the team that UI code now lives in `search.py`, so open UI work (M3-8) is built there. | P1 | C | — | `main` runs the new app end to end and `pytest` passes. |
-| M6-7 | **Insights page** (`insights.py`): explains how a traditional ATS screens candidates, then compares exact keyword search with Machines Match on the real `cvs` pool for a chosen ad (scores computed in Cosmos, no name or email). Not Lens 3 analytics. | P2 | C | — | The page opens from the nav bar and shows both views. |
+
+### M7 — Insights (Lens 3) (after the MVP)
+
+Lens 3 lives on the Insights page. It reports on data the platform already collects: the `cvs` pool, the `ads` container and the `match_events` that M4-5 writes. It shows aggregates only, never a candidate's CV, name or email. Hiring outcomes (AN-04, AN-05) need application and hiring events first, so they stay in Phase 3.
+
+| ID   | Task | Priority | Track | Stories | Done when |
+| ---- | ---- | -------- | ----- | ------- | --------- |
+| M7-1 | **Insights page** (`insights.py`): explains how a traditional ATS screens candidates, then compares exact keyword search with Machines Match on the real `cvs` pool for a chosen ad (scores computed in Cosmos, no name or email). | P2 | C | — | The page opens from the nav bar and shows both views. |
+| M7-2 | **Platform activity:** candidates in the pool (Kaggle vs uploaded on the platform), job ads stored, and ads per region and occupation, from cached Cosmos aggregate queries. | P2 | B + C | AN-01 | The Insights page shows the counts and they match Cosmos. |
+| M7-3 | **Matching activity** from `match_events` (needs M4-5): searches per lens per day, average top score, and the occupations whose ads are matched most. M4-5 also records the occupation of the top ads. | P2 | B + C | AN-02, AN-03 | Charts update after new searches. |
+| M7-4 | **Most requested skills:** store JobTech's `must_have` and `nice_to_have` skills on `JobAd` at ingestion, backfill the stored ads, and chart the most requested skills. | P2 | B + C | AN-06 | Top skills chart from the stored ads. |
+| M7-5 | **Filters** for occupation, region and time period on the M7-2 to M7-4 views. | P2 | C | AN-07 | Every chart respects the filters. |
+| M7-6 | **AI analyst:** the analyst asks a question in natural language; the Foundry chat model answers from the aggregated statistics only (no candidate data), summarises trends and shows the numbers behind each answer. | P2 | B + C | AN-08, AN-09, AN-10 | Answers cite the figures they are based on. |
 
 ### M4 — Integration & hardening (Day 4)
 
@@ -229,9 +242,7 @@ The app becomes **Machines Match**: a landing page plus one chat-style search pa
 | Task                                                                                         | Priority | Stories                      |
 | -------------------------------------------------------------------------------------------- | -------- | ---------------------------- |
 | Authentication and roles (job seeker / employer / analyst), enforced in the backend.         | P2       | SEC-02, SEC-03, SEC-05       |
-| Lens 3 dashboard: platform activity, matches per occupation, most requested skills, filters. | P2       | AN-01 to AN-03, AN-06, AN-07 |
 | Gold-layer analytical tables (SQL / Databricks) built from match events and applications.    | P2       | DE-05, DE-07                 |
-| Natural-language AI analyst over the Gold tables.                                            | P2       | AN-08 to AN-10               |
 | Hiring outcomes and demographic analysis, only with lawfully collected data.                 | P2       | AN-04, AN-05                 |
 
 ## Risks & decisions
