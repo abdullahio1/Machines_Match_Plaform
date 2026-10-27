@@ -8,6 +8,8 @@ Run from the repo root (so .env.local is found):
 
 import argparse
 
+from machines.clients import cosmos_container
+from machines.config import get_settings
 from machines.ingestion.store import MAX_EMBED_CHARS
 from machines.matching.candidate_agent import assess_candidates
 from machines.matching.ranking import filter_by_score, get_match_level, search_top_jobs
@@ -37,6 +39,12 @@ def filter_candidates(
         if (category is None or cv.get("category") == category)
         and (cv.get("ai_score") or 0) >= min_fit
     ]
+
+
+def accepted_contact(cv_id: str) -> dict:
+    """Name, email and pdf of a candidate the employer accepted (M3-8). The search results never hold them."""
+    cv = cosmos_container(get_settings().cosmos_cvs_container).read_item(cv_id, partition_key=cv_id)
+    return {"name": cv.get("name"), "email": cv.get("email"), "pdf": cv.get("pdf")}
 
 
 def main() -> None:

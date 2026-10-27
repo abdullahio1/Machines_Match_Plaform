@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from azure.cosmos import ContainerProxy
-from azure.storage.blob import ContentSettings
+from azure.storage.blob import BlobSasPermissions, ContentSettings, generate_blob_sas
 
 from machines.clients import blob_container, cosmos_container
 from machines.config import get_settings
@@ -16,6 +16,7 @@ from machines.models import CandidateCV, JobAd
 MAX_EMBED_CHARS = 6000  # keeps us well under the 8191-token limit of text-embedding-3
 DEFAULT_TTL_SECONDS = 14 * 24 * 3600  # ads without a deadline
 MIN_TTL_SECONDS = 24 * 3600
+CV_LINK_MINUTES = 15  # lifetime of the read-only link an employer gets to an original CV (M3-8)
 
 
 def _ads_container() -> ContainerProxy:
@@ -97,3 +98,17 @@ def upload_cv_pdf(cv: CandidateCV, data: bytes) -> str:
         name, data, overwrite=True, content_settings=ContentSettings(content_type="application/pdf")
     )
     return name
+
+
+def cv_pdf_url(name: str) -> str:
+    """Short-lived, read-only SAS link to a stored CV PDF, for an employer who accepted the candidate (M3-8)."""
+    container = blob_container()
+    sas = generate_blob_sas(
+        container.account_name,
+        container.container_name,
+        name,
+        account_key=container.credential.account_key,
+        permission=BlobSasPermissions(read=True),
+        expiry=datetime.now(timezone.utc) + timedelta(minutes=CV_LINK_MINUTES),
+    )
+    return f"{container.get_blob_client(name).url}?{sas}"
