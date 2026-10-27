@@ -165,6 +165,7 @@ The app becomes **Machines Match**: a landing page plus one chat-style search pa
 | M6-4 | **Chat-style Find jobs page** (`search.py`): the robot greets with suggestions; the bottom bar holds the filters (region, minimum match, remote, jobs per load) and one input that takes a job title or a CV (a second PDF is the cover letter). The CV review, search steps, top match, job grid and Load more appear as the robot's replies. | P1 | C | JS-01, JS-03, JS-04 | M2-1 to M2-9 work on the new page. |
 | M6-5 | **Chat-style Find candidates page:** the same pattern for employers. The filters (M3-5) sit in the bottom bar, cards show the category, and the employer ticks two cards to compare them: a Compare button appears in the bottom bar and the result opens in a modal (M3-7). | P1 | C | EMP-01, EMP-05, EMP-06 | M3-1 to M3-7 work on the new page. |
 | M6-6 | **Merge the redesign into `main`:** rebase `streamlit-redesign` onto `main`, open the PR, and tell the team that UI code now lives in `search.py`, so open UI work (M3-8) is built there. | P1 | C | — | `main` runs the new app end to end and `pytest` passes. |
+| M6-7 | **Insights page** (`insights.py`): explains how a traditional ATS screens candidates, then compares exact keyword search with Machines Match on the real `cvs` pool for a chosen ad (scores computed in Cosmos, no name or email). Not Lens 3 analytics. | P2 | C | — | The page opens from the nav bar and shows both views. |
 
 ### M4 — Integration & hardening (Day 4)
 

@@ -1,4 +1,4 @@
-"""Streamlit UI for Machines Match: landing page plus the chat-style Find jobs and Find candidates pages.
+"""Streamlit UI for Machines Match: landing page, the chat-style Find jobs and Find candidates pages, and Insights.
 
 Run from the repo root: streamlit run app.py
 """
@@ -9,9 +9,10 @@ from pathlib import Path
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
+from insights import insights_page  # noqa: E402
 from landing import landing_page, nav_bar  # noqa: E402
 from search import find_candidates_page, find_jobs_page  # noqa: E402
-from ats_tab import render_ats_tab
+
 APP_CSS = """
 <style>
 :root { color-scheme: dark; }
@@ -46,31 +47,15 @@ h2 { font-size: 1.55rem !important; font-weight: 780 !important; letter-spacing:
 
 st.set_page_config(page_title="Machines Match", page_icon=":material/hub:", layout="wide")
 st.html(APP_CSS)  # style-only st.html takes no layout slot, so the nav bar starts at the top
-'''
+
 jobs_page = st.Page(find_jobs_page, title="Find jobs", icon=":material/work:", url_path="find-jobs")
 candidates_page = st.Page(
     find_candidates_page, title="Find candidates", icon=":material/group:", url_path="find-candidates"
 )
-insights_page = st.Page(
-    render_ats_tab, title="Insights", icon=":material/insights:", url_path="insights"
-)
+insights = st.Page(insights_page, title="Insights", icon=":material/insights:", url_path="insights")
 home_page = st.Page(
     lambda: landing_page(jobs_page, candidates_page), title="Home", url_path="home", default=True
 )
-page = st.navigation([home_page, jobs_page, candidates_page], position="hidden")
-nav_bar(home_page, jobs_page, candidates_page, page)
-page.run()
-'''
-jobs_page = st.Page(find_jobs_page, title="Find jobs", icon=":material/work:", url_path="find-jobs")
-candidates_page = st.Page(
-    find_candidates_page, title="Find candidates", icon=":material/group:", url_path="find-candidates"
-)
-insights_page = st.Page(
-    render_ats_tab, title="Insights", icon=":material/insights:", url_path="insights"
-)
-home_page = st.Page(
-    lambda: landing_page(jobs_page, candidates_page), title="Home", url_path="home", default=True
-)
-page = st.navigation([home_page, jobs_page, candidates_page, insights_page], position="hidden")
-nav_bar(home_page, jobs_page, candidates_page, insights_page, page)
+page = st.navigation([home_page, jobs_page, candidates_page, insights], position="hidden")
+nav_bar(home_page, jobs_page, candidates_page, insights, page)
 page.run()
