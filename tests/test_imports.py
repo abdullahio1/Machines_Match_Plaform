@@ -9,6 +9,7 @@ MODULES = [
     "machines.embeddings",
     "machines.cv_llm",
     "machines.etl.load_cvs",
+    "machines.etl.fake_cv_pdfs",
     "machines.ingestion.reset_container",
     "machines.ingestion.store",
     "machines.matching.jobs",

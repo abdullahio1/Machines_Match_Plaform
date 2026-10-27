@@ -7,3 +7,4 @@ pypdf
 streamlit
 pytest
 databricks-sql-connector
+fpdf2
