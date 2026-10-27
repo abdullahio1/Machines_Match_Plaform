@@ -89,7 +89,7 @@ EMPLOYER_STEPS = [
     ("Paste your job ad", "Paste the ad or describe the role, or upload the ad as a PDF."),
     ("AI ranks the pool", "We find the closest candidates among people who chose to join the candidate pool."),
     ("Read anonymous profiles", "Candidates appear as Candidate 1, 2… with skills, experience and an AI fit score."),
-    ("Accept to get in touch", "Name and contact details are shown only after you accept a candidate."),
+    ("Invite to an interview", "Name and contact details are shown only after you invite a candidate to an interview."),
 ]
 FEATURES = [
     ("live", "Matching on meaning", "Experience counts even when your CV words it differently from the ad."),
@@ -103,7 +103,7 @@ FEATURES = [
 ]
 PRIVACY = [
     ("Opt-in candidate pool", "Your CV is stored only if you tick “Add my CV to the candidate pool”. Otherwise nothing is kept."),
-    ("Anonymous until accepted", "Employers see skills and experience. Your name and email are shown only after they accept you."),
+    ("Anonymous until invited", "Employers see skills and experience. Your name and email are shown only after they invite you to an interview."),
     ("Your PDF needs its own yes", "Sharing your original CV file is a separate opt-in, stored privately under an anonymous name."),
     ("Name never matched on", "Your name and contact details are left out of the text we use for matching."),
 ]
@@ -112,7 +112,7 @@ FAQ = [
      "From Platsbanken, Arbetsförmedlingen's job board, through JobTech's open data API. Each search fetches current ads."),
     ("Who can see my CV?",
      "Nobody, unless you add it to the candidate pool. Then employers see an anonymous profile (skills, experience, "
-     "education) and see your name and email only after they accept you. Your original PDF is shared only if you "
+     "education) and see your name and email only after they invite you to an interview. Your original PDF is shared only if you "
      "also tick that separate box."),
     ("Do I have to join the candidate pool to find jobs?",
      "No. Job search works without storing anything. The pool is only for being found by employers."),
