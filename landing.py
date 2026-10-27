@@ -18,7 +18,8 @@ NAV_CSS = """
   box-shadow:0 0 0 100vmax #071326, 0 1px 0 100vmax #1c3052; clip-path:inset(0 -100vmax -1px); }
 .st-key-nav_bar [data-testid="stPageLink"] a { padding:.35rem .7rem; border-radius:8px; }
 /* Every home link would get Streamlit's "current page" fill on Home; only the two page buttons show it */
-.st-key-nav_home [data-testid="stPageLink"] a, .st-key-nav_sections [data-testid="stPageLink"] a { background:transparent; }
+.st-key-nav_home [data-testid="stPageLink"] a, .st-key-nav_sections [data-testid="stPageLink"] a,
+.st-key-nav_insights [data-testid="stPageLink"] a { background:transparent; }
 .st-key-nav_bar [data-testid="stPageLink"] a:hover { background:#10284b; }
 .st-key-nav_bar [data-testid="stPageLink"] p { color:#aab9d2; font-weight:600; font-size:.92rem; }
 .st-key-nav_bar [data-testid="stPageLink"] a:hover p { color:#eef3ff; }
@@ -74,9 +75,6 @@ LANDING_CSS = """
   background:radial-gradient(ellipse at 50% 0%, rgba(135,56,237,.28), transparent 60%), #0a1529; border:1px solid #2d476b; }
 .lp-final h2 { font-size:clamp(1.6rem, 3vw, 2.2rem) !important; margin:0 0 .4rem !important; }
 .lp-final p { color:#aab9d2; margin:0; }
-.lp-footer { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.8rem; margin-top:3rem;
-  padding:1.4rem 0 .5rem; border-top:1px solid #1c3052; color:#6f82a5; font-size:.85rem; }
-.lp-footer b { color:#eef3ff; }
 @media (max-width: 900px) { .lp-grid { --cols: 1 !important; } .lp-privacy { padding:1.25rem; } }
 </style>
 """
@@ -138,8 +136,20 @@ def _section(kicker: str, title: str, text: str) -> None:
         f"<h2>{title}</h2><p>{text}</p></div>"
     )
 
-# ändrat
-def nav_bar(home: st.Page, find_jobs: st.Page, find_candidates: st.Page, insights: st.Page, current: st.Page) -> None:
+FOOTER = """
+<style>
+.lp-footer { display:flex; flex-wrap:wrap; justify-content:space-between; gap:.8rem; margin-top:3rem;
+  padding:1.4rem 0 .5rem; border-top:1px solid #1c3052; color:#6f82a5; font-size:.85rem; }
+.lp-footer b { color:#eef3ff; }
+</style>
+<div class='lp-footer'><span><b>Machines Match</b> · Job matching on meaning</span>
+<span>Job data: JobTech / Arbetsförmedlingen</span></div>
+"""
+
+
+def nav_bar(
+    home: st.Page, find_jobs: st.Page, find_candidates: st.Page, insights: st.Page, current: st.Page
+) -> None:
     """Our own top bar on every page; section links open the landing page at that section."""
     active = {find_jobs: "nav_jobs", find_candidates: "nav_candidates", insights: "nav_insights"}.get(current)
     st.html(NAV_CSS)
@@ -150,11 +160,12 @@ def nav_bar(home: st.Page, find_jobs: st.Page, find_candidates: st.Page, insight
             st.page_link(home, label="Machines Match", icon=":material/hub:")
         with st.container(
             horizontal=True, horizontal_alignment="center", width="stretch", key="nav_sections"
-        ):  # ändrat
+        ):
             for label, section in SECTIONS.items():
                 st.page_link(home, label=label, query_params={"section": section})
-            with st.container(key="nav_insights", width="content"):
-                st.page_link(insights, label="Insights")
+        # Outside the section links, which are hidden on phones
+        with st.container(key="nav_insights", width="content"):
+            st.page_link(insights, label="Insights")
         with st.container(horizontal=True, gap="small", width="content"):
             with st.container(key="nav_candidates", width="content"):
                 st.page_link(find_candidates, label="Find candidates", icon=":material/group:")
@@ -244,10 +255,7 @@ def landing_page(find_jobs: st.Page, find_candidates: st.Page) -> None:
             if st.button("Find candidates", icon=":material/group:", key="final_candidates"):
                 st.switch_page(find_candidates)
 
-    st.html(
-        "<div class='lp-footer'><span><b>Machines Match</b> · Job matching on meaning</span>"
-        "<span>Job data: JobTech / Arbetsförmedlingen</span></div>"
-    )
+    footer()
 
     # A nav bar section link (?section=faq) scrolls there once the page is drawn, then the URL is cleaned up
     section = st.query_params.get("section")
@@ -262,3 +270,5 @@ def landing_page(find_jobs: st.Page, find_candidates: st.Page) -> None:
         del st.query_params["section"]
 
 
+def footer() -> None:
+    st.html(FOOTER)
