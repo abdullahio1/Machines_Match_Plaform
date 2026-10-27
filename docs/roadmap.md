@@ -223,6 +223,7 @@ The app becomes **Machines Match**: a landing page plus one chat-style search pa
 | OCR for scanned PDF CVs (e.g. the Foundry chat model's image input, or Tesseract).                                                            | P1       | JS-01          |
 | Skill normalisation with the JobTech taxonomy for consistent CV ↔ ad comparison.                                                                                                       | P1       | DE-04          |
 | Profile visibility toggle and removal of a CV from the pool.                                                                                                                           | P1       | SEC-01         |
+| Notify the candidate when an employer invites them to an interview (stored invitation, shown to the candidate or sent by email). Today the employer only sees the contact details and gets in touch themselves. | P1 | EMP-02 |
 
 ### Phase 3 — Could Have
 
