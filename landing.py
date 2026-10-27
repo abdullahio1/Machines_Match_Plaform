@@ -138,10 +138,10 @@ def _section(kicker: str, title: str, text: str) -> None:
         f"<h2>{title}</h2><p>{text}</p></div>"
     )
 
-
-def nav_bar(home: st.Page, find_jobs: st.Page, find_candidates: st.Page, current: st.Page) -> None:
+# ändrat
+def nav_bar(home: st.Page, find_jobs: st.Page, find_candidates: st.Page, insights: st.Page, current: st.Page) -> None:
     """Our own top bar on every page; section links open the landing page at that section."""
-    active = {find_jobs: "nav_jobs", find_candidates: "nav_candidates"}.get(current)
+    active = {find_jobs: "nav_jobs", find_candidates: "nav_candidates", insights: "nav_insights"}.get(current)
     st.html(NAV_CSS)
     if active:
         st.html(f"<style>.st-key-{active} [data-testid='stPageLink'] a {{ box-shadow:inset 0 -2px 0 #2ee6a6; }}</style>")
@@ -150,9 +150,11 @@ def nav_bar(home: st.Page, find_jobs: st.Page, find_candidates: st.Page, current
             st.page_link(home, label="Machines Match", icon=":material/hub:")
         with st.container(
             horizontal=True, horizontal_alignment="center", width="stretch", key="nav_sections"
-        ):
+        ):  # ändrat
             for label, section in SECTIONS.items():
                 st.page_link(home, label=label, query_params={"section": section})
+            with st.container(key="nav_insights", width="content"):
+                st.page_link(insights, label="Insights")
         with st.container(horizontal=True, gap="small", width="content"):
             with st.container(key="nav_candidates", width="content"):
                 st.page_link(find_candidates, label="Find candidates", icon=":material/group:")
@@ -258,3 +260,5 @@ def landing_page(find_jobs: st.Page, find_candidates: st.Page) -> None:
             unsafe_allow_javascript=True,
         )
         del st.query_params["section"]
+
+
