@@ -1,7 +1,7 @@
 azure-cosmos
 azure-storage-blob
 openai
-pydantic-settings
+pydantic-settings[azure-key-vault]
 httpx
 pypdf
 streamlit

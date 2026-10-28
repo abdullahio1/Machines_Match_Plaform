@@ -5,7 +5,11 @@ from __future__ import annotations
 from functools import lru_cache
 
 from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 
 class Settings(BaseSettings):
@@ -15,6 +19,10 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    # --- Azure Key Vault (optional) ---
+    # Set = the secrets below (SecretStr fields) are read from the vault, as azure-openai-api-key etc.
+    key_vault_url: str | None = Field(None, description="https://<vault>.vault.azure.net/")
 
     # --- Azure AI Foundry (OpenAI-compatible v1 endpoint) ---
     azure_openai_endpoint: str | None = Field(
@@ -69,11 +77,36 @@ class Settings(BaseSettings):
         self.require("azure_openai_endpoint")
         return f"{self.azure_openai_endpoint}/openai/v1/"
 
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        # The vault URL itself comes from the environment or .env.local
+        url = env_settings().get("key_vault_url") or dotenv_settings().get("key_vault_url")
+        if not url:
+            return init_settings, env_settings, dotenv_settings, file_secret_settings
+        # Imported here, so settings without a vault don't load the Azure SDK
+        from azure.identity import DefaultAzureCredential
+        from pydantic_settings import AzureKeyVaultSettingsSource
+
+        vault = AzureKeyVaultSettingsSource(
+            settings_cls, url, DefaultAzureCredential(), dash_to_underscore=True
+        )
+        # The vault beats .env.local, so a rotated key wins over a stale local copy
+        return init_settings, env_settings, vault, dotenv_settings, file_secret_settings
+
     ## Raise error for missing values
     def require(self, *names: str) -> None:
         missing = [n.upper() for n in names if not getattr(self, n)]
         if missing:
-            raise RuntimeError(f"Missing settings {missing} — fill them in .env.local")
+            raise RuntimeError(
+                f"Missing settings {missing} — fill them in .env.local or Key Vault"
+            )
 
 
 @lru_cache
