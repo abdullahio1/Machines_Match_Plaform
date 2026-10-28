@@ -190,6 +190,7 @@ Lens 3 lives on the Insights page. It reports on data the platform already colle
 | M4-3 | User-friendly errors: Cosmos, OpenAI (including the CV structuring call) or JobTech down, empty results, unreadable PDF.                                                                       | P0       | C     | —       | No raw tracebacks in the UI.                                           |
 | M4-4 | README: setup, `.env.local`, running the ETL, reset scripts, starting the app.                                                                                                                 | P0       | A     | —       | A new member can get started from the README alone.                    |
 | M4-5 | Log match events (lens, query type, number of results, top score, timestamp) to a `match_events` container. This feeds Lens 3 later.                                                | P1       | B     | DE-06   | Events written for each search.                                        |
+| M4-6 | **Secrets in Azure Key Vault:** `AZURE_OPENAI_API_KEY`, `COSMOS_KEY`, `BLOB_CONNECTION_STRING` and `DBCK_ACCESS_TOKEN` live in Key Vault (as `azure-openai-api-key` etc.). Setting `KEY_VAULT_URL` makes `Settings` read them with `DefaultAzureCredential` (`az login` locally); unset, everything comes from `.env.local` as before. The vault wins over `.env.local`. | P1 | B | — | With `KEY_VAULT_URL` set and the four secrets empty in `.env.local`, the app runs end to end; `pytest` passes without it. |
 
 ### M5 — MVP demo (Day 5)
 
