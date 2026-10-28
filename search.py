@@ -17,8 +17,17 @@ from machines.config import get_settings
 from machines.cv_llm import embedding_text, extract_cv
 from machines.cv_reader import read_cv
 from machines.ingestion.store import cv_pdf_url, upload_cv_pdf, upsert_cvs
-from machines.matching.candidate_agent import CATEGORIES, Comparison, assess_candidates, compare_candidates
-from machines.matching.candidates import accepted_contact, filter_candidates, match_candidates
+from machines.matching.candidate_agent import (
+    CATEGORIES,
+    Comparison,
+    assess_candidates,
+    compare_candidates,
+)
+from machines.matching.candidates import (
+    accepted_contact,
+    filter_candidates,
+    match_candidates,
+)
 from machines.matching.jobs import match_cv
 from machines.matching.skill_gap import compare_skills
 from machines.models import CandidateCV, Education, Experience
@@ -30,7 +39,12 @@ USER_AVATAR = ":material/person:"
 
 MAX_MATCHES = 1000
 MAX_CANDIDATES = 50
-PAGE_SIZES = [6, 12, 24, 48]  # cards per load below the top match; multiples of three per row
+PAGE_SIZES = [
+    6,
+    12,
+    24,
+    48,
+]  # cards per load below the top match; multiples of three per row
 DEFAULT_PAGE_SIZE = 12
 DEFAULT_REGION = "Hela Sverige"
 REGIONS = [
@@ -56,7 +70,11 @@ REGIONS = [
     "Västerbottens län",
     "Norrbottens län",
 ]
-LEVEL_COLORS = {"Strong match": "#2ee6a6", "Good match": "#5aa8ff", "Weak match": "#f5b544"}
+LEVEL_COLORS = {
+    "Strong match": "#2ee6a6",
+    "Good match": "#5aa8ff",
+    "Weak match": "#f5b544",
+}
 
 SEARCH_CSS = """
 <style>
@@ -67,7 +85,7 @@ SEARCH_CSS = """
 /* The user's avatar is an icon (Custom), the robot's an image */
 [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarCustom"]) { flex-direction:row-reverse; }
 [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarCustom"]) [data-testid="stChatMessageContent"] {
-  flex:0 1 auto; max-width:70%; margin-left:auto; background:#10284b; border-color:#244c80; }
+  margin-left:auto; background:#10284b; border-color:#244c80; }
 [data-testid="stChatMessageAvatarImage"] img { border-radius:12px; }
 .mm-file { display:inline-flex; align-items:center; gap:.55rem; padding:.45rem .8rem; margin:.15rem .3rem .15rem 0;
   border-radius:10px; background:#0a172a; border:1px solid #244c80; color:#a9d6ff; font-weight:600; font-size:.9rem; }
@@ -78,6 +96,11 @@ SEARCH_CSS = """
 .mm-greeting .mm-bot { color:#d7baff; font-weight:700; font-size:.9rem; margin-bottom:.4rem; }
 .mm-greeting h2 { font-size:clamp(1.5rem, 2.6vw, 2.1rem) !important; line-height:1.2 !important; margin:0 0 .6rem !important; }
 .mm-greeting p { color:#aab9d2; font-size:1.02rem; margin:0; }
+/* CV review form: a subtle border so the fields stand out from the message card */
+.st-key-anchor_review [data-testid="stTextInputRootElement"],
+.st-key-anchor_review [data-testid="stTextAreaRootElement"] { border-color:#244c80; }
+.st-key-anchor_review [data-testid="stTextInputRootElement"]:focus-within,
+.st-key-anchor_review [data-testid="stTextAreaRootElement"]:focus-within { border-color:#8738ed; }
 /* Pills */
 .mm-pills { display:flex; flex-wrap:wrap; gap:.4rem; margin:.35rem 0; }
 .mm-pill { display:inline-block; padding:.2rem .65rem; border-radius:999px; font-size:.8rem; font-weight:600;
@@ -142,18 +165,28 @@ SEARCH_CSS = """
 .mm-contact-head { color:#2ee6a6; font-size:.75rem; font-weight:700; letter-spacing:.05em; text-transform:uppercase; }
 .mm-contact-name { color:#eef3ff; font-weight:700; font-size:1.02rem; margin:.15rem 0; }
 .mm-contact a { color:#5aa8ff; overflow-wrap:anywhere; }
-/* Bottom bar: filters above the input */
+/* Bottom bar: the input, then the filters; the background fades in at the top so the chat scrolls under it */
+[data-testid="stBottom"] > div { background:linear-gradient(180deg, transparent, #071326 2rem); }
+[data-testid="stBottomBlockContainer"] { padding-top:2rem; padding-bottom:1rem; }
+/* The input and the filter row under it share one centred 600px column */
+[data-testid="stChatInput"], .st-key-bottom_filters { max-width:600px; margin-inline:auto; }
+[data-testid="stChatInput"] > div { padding:.45rem .40rem; }
 .mm-chips { display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; color:#6f82a5; font-size:.8rem; }
 </style>
 """
 
 
 def place_of(item: dict) -> str:
-    return ", ".join(p for p in (item.get("municipality"), item.get("region")) if p) or "Location not specified"
+    return (
+        ", ".join(p for p in (item.get("municipality"), item.get("region")) if p)
+        or "Location not specified"
+    )
 
 
 def _pills(items: list[str], kind: str = "") -> str:
-    return "".join(f"<span class='mm-pill {kind}'>{html.escape(i)}</span>" for i in items)
+    return "".join(
+        f"<span class='mm-pill {kind}'>{html.escape(i)}</span>" for i in items
+    )
 
 
 def _skills_line(job: dict) -> str:
@@ -162,7 +195,11 @@ def _skills_line(job: dict) -> str:
         return ""
     missing = job["missing"]
     names = ", ".join(missing)
-    names = f" ({html.escape(names if len(names) <= 45 else names[:44].rstrip(', ') + '…')})" if missing else ""
+    names = (
+        f" ({html.escape(names if len(names) <= 45 else names[:44].rstrip(', ') + '…')})"
+        if missing
+        else ""
+    )
     return (
         f"<div class='mm-skills'><span class='ok'>✓ {len(job['matched'])} matching skills</span><br>"
         f"<span class='miss'>✗ {len(missing)} missing{names}</span></div>"
@@ -214,7 +251,9 @@ def _scroll_to_pending(chat: dict) -> None:
 
 def _welcome(greeting: str, text: str, suggestions: list[str], key: str) -> str | None:
     with st.container(key="welcome"):
-        image_col, text_col = st.columns([1, 1.5], vertical_alignment="center", gap="large")
+        image_col, text_col = st.columns(
+            [1, 1.5], vertical_alignment="center", gap="large"
+        )
         image_col.image(ROBOT, alt="The Machines Match robot holding a laptop")
         with text_col:
             st.html(
@@ -226,12 +265,18 @@ def _welcome(greeting: str, text: str, suggestions: list[str], key: str) -> str 
 
 # --- Find jobs -------------------------------------------------------------------------------
 
-FILTER_DEFAULTS = {"region": DEFAULT_REGION, "remote_only": False, "page_size": DEFAULT_PAGE_SIZE}
+FILTER_DEFAULTS = {
+    "region": DEFAULT_REGION,
+    "remote_only": False,
+    "page_size": DEFAULT_PAGE_SIZE,
+}
 
 
 def _jobs_filters() -> dict:
     return {
-        "region": None if st.session_state.region == DEFAULT_REGION else st.session_state.region,
+        "region": None
+        if st.session_state.region == DEFAULT_REGION
+        else st.session_state.region,
         "min_score": st.session_state.min_score,
         "remote_only": st.session_state.remote_only,
     }
@@ -239,7 +284,18 @@ def _jobs_filters() -> dict:
 
 def _jobs_bottom_bar():
     with st.bottom:
-        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+        prompt = st.chat_input(
+            "Type a job title, or attach your CV (PDF). A second PDF is read as your cover letter.",
+            accept_file="multiple",
+            file_type=["pdf"],
+            key="jobs_input",
+        )
+        with st.container(
+            horizontal=True,
+            vertical_alignment="center",
+            gap="small",
+            key="bottom_filters",
+        ):
             with st.popover("Filters", icon=":material/tune:"):
                 st.selectbox("Region", [DEFAULT_REGION, *REGIONS], key="region")
                 st.slider(
@@ -257,16 +313,14 @@ def _jobs_bottom_bar():
                     key="page_size",
                     on_change=lambda: st.session_state.jobs_chat.pop("shown", None),
                 )
-            chips = [st.session_state.region, f"Min match {st.session_state.min_score:.2f}"]
+            chips = [
+                st.session_state.region,
+                f"Min match {st.session_state.min_score:.2f}",
+            ]
             if st.session_state.remote_only:
                 chips.append("Remote only")
             st.html(f"<div class='mm-chips'>{_pills(chips)}</div>")
-        return st.chat_input(
-            "Type a job title, or attach your CV (PDF). A second PDF is read as your cover letter.",
-            accept_file="multiple",
-            file_type=["pdf"],
-            key="jobs_input",
-        )
+    return prompt
 
 
 def _start_jobs_query(chat: dict, prompt) -> None:
@@ -300,14 +354,18 @@ def _review_cv(cv: CandidateCV) -> tuple[CandidateCV, bool, bool] | None:
     ]
     with st.form("review_cv", border=False):
         if missing:
-            st.warning(f"Nothing found for: {', '.join(missing)}. Add it below if your CV has it.")
+            st.warning(
+                f"Nothing found for: {', '.join(missing)}. Add it below if your CV has it."
+            )
         name_col, email_col = st.columns(2)
         name = name_col.text_input("Name", cv.name or "")
         email = email_col.text_input("Email", cv.email or "")
         profile = st.text_area("Profile", cv.profile or "", height=100)
         skills = st.text_input("Skills (comma-separated)", ", ".join(cv.skills))
         lang_col, terms_col = st.columns(2)
-        languages = lang_col.text_input("Languages (comma-separated)", ", ".join(cv.languages))
+        languages = lang_col.text_input(
+            "Languages (comma-separated)", ", ".join(cv.languages)
+        )
         search_terms = terms_col.text_input(
             "Job search terms (comma-separated)",
             ", ".join(cv.search_terms),
@@ -316,15 +374,28 @@ def _review_cv(cv: CandidateCV) -> tuple[CandidateCV, bool, bool] | None:
         exp_col, edu_col = st.columns(2)
         with exp_col:
             st.markdown("**Experience**")
-            experience = st.data_editor(_table_rows(cv.experience, Experience), num_rows="dynamic", width="stretch")
+            experience = st.data_editor(
+                _table_rows(cv.experience, Experience),
+                num_rows="dynamic",
+                width="stretch",
+            )
         with edu_col:
             st.markdown("**Education**")
-            education = st.data_editor(_table_rows(cv.education, Education), num_rows="dynamic", width="stretch")
-        projects = st.text_area("Projects (one per line)", "\n".join(cv.projects), height=90)
+            education = st.data_editor(
+                _table_rows(cv.education, Education),
+                num_rows="dynamic",
+                width="stretch",
+            )
+        projects = st.text_area(
+            "Projects (one per line)", "\n".join(cv.projects), height=90
+        )
         letter_summary = cv.cover_letter_summary
         if letter_summary is not None:
             letter_summary = st.text_area(
-                "Cover letter summary", letter_summary, height=90, help="Used for matching together with your CV."
+                "Cover letter summary",
+                letter_summary,
+                height=90,
+                help="Used for matching together with your CV.",
             )
         with st.container(border=True):
             add_to_pool = st.checkbox(
@@ -337,14 +408,18 @@ def _review_cv(cv: CandidateCV) -> tuple[CandidateCV, bool, bool] | None:
                 help="Only together with the candidate pool. We store your PDF privately, under an anonymous name.",
                 key=f"store_pdf_{cv.id}",
             )
-        confirmed = st.form_submit_button("Looks correct, find jobs", type="primary", icon=":material/arrow_forward:")
+        confirmed = st.form_submit_button(
+            "Looks correct, find jobs", type="primary", icon=":material/arrow_forward:"
+        )
     if not confirmed:
         return None
     if not _split(search_terms, ","):
         st.error("Add at least one job search term.")
         return None
     if store_pdf and not add_to_pool:
-        st.error("Your original CV can only be shared when you add your CV to the candidate pool.")
+        st.error(
+            "Your original CV can only be shared when you add your CV to the candidate pool."
+        )
         return None
     corrected = CandidateCV(
         id=cv.id,
@@ -365,12 +440,17 @@ def _review_cv(cv: CandidateCV) -> tuple[CandidateCV, bool, bool] | None:
 
 def _table_rows(items: list, model: type) -> list[dict]:
     # One blank row when the LLM found nothing, so the table still shows its columns
-    return [item.model_dump() for item in items] or [dict.fromkeys(model.model_fields, "")]
+    return [item.model_dump() for item in items] or [
+        dict.fromkeys(model.model_fields, "")
+    ]
 
 
 def _from_rows(rows: list[dict], model: type, required: str) -> list:
     """Edited table rows back to models; rows without the required field are dropped."""
-    cleaned = [{k: (v.strip() or None) if isinstance(v, str) else None for k, v in row.items()} for row in rows]
+    cleaned = [
+        {k: (v.strip() or None) if isinstance(v, str) else None for k, v in row.items()}
+        for row in rows
+    ]
     return [model(**row) for row in cleaned if row.get(required)]
 
 
@@ -384,19 +464,30 @@ def _extract(chat: dict) -> bool:
         with st.status(":shimmer[Reading your CV]", type="step") as step:
             texts = [read_cv(io.BytesIO(pdf)) for pdf in chat["query"]["pdfs"]]
             if not all(texts):
-                step.update(label="I couldn't read any text from one of the PDFs", state="error")
+                step.update(
+                    label="I couldn't read any text from one of the PDFs", state="error"
+                )
                 return False
-            step.update(label="Read your CV" + (" and cover letter" if len(texts) > 1 else ""), state="complete")
-        with st.status(":shimmer[Extracting your skills and experience]", type="step") as step:
+            step.update(
+                label="Read your CV" + (" and cover letter" if len(texts) > 1 else ""),
+                state="complete",
+            )
+        with st.status(
+            ":shimmer[Extracting your skills and experience]", type="step"
+        ) as step:
             chat["cv"] = extract_cv(texts[0], texts[1] if len(texts) > 1 else None)
-            step.update(label=f"Found {len(chat['cv'].skills)} skills", state="complete")
+            step.update(
+                label=f"Found {len(chat['cv'].skills)} skills", state="complete"
+            )
     return True
 
 
 def _run_job_search(chat: dict, filters: dict) -> None:
     profile_text, search_terms, skills = chat["profile"]
     with st.chat_message("assistant", avatar=AVATAR):
-        with st.status(":shimmer[Searching Platsbanken and ranking the ads]", type="step") as step:
+        with st.status(
+            ":shimmer[Searching Platsbanken and ranking the ads]", type="step"
+        ) as step:
             chat["result"] = match_cv(
                 profile_text,
                 search_terms,
@@ -405,7 +496,9 @@ def _run_job_search(chat: dict, filters: dict) -> None:
                 top_k=MAX_MATCHES,
                 min_score=filters["min_score"],
             )
-            step.update(label=f"Found {len(chat['result'].jobs)} matching ads", state="complete")
+            step.update(
+                label=f"Found {len(chat['result'].jobs)} matching ads", state="complete"
+            )
     chat["filters"] = filters
     chat["scroll"] = "results"
     chat.pop("shown", None)
@@ -427,9 +520,17 @@ def _no_results(chat: dict) -> None:
             st.markdown("Try one of these and I'll search again:")
             with st.container(horizontal=True):
                 for label, key, value in fixes:
-                    st.button(label, key=f"fix_{key}", on_click=st.session_state.__setitem__, args=(key, value))
+                    st.button(
+                        label,
+                        key=f"fix_{key}",
+                        on_click=st.session_state.__setitem__,
+                        args=(key, value),
+                    )
         else:
-            st.markdown("Try another job title" + (", or edit your job search terms above." if chat.get("cv") else "."))
+            st.markdown(
+                "Try another job title"
+                + (", or edit your job search terms above." if chat.get("cv") else ".")
+            )
 
 
 @st.dialog("Job description", width="large")
@@ -438,11 +539,27 @@ def _show_description(job: dict) -> None:
     st.caption(f"{job.get('employer') or 'Okänd arbetsgivare'} · {place_of(job)}")
     if "matched" in job:
         matched_col, missing_col = st.columns(2)
-        matched_col.markdown("**Your matching skills**  \n" + ("  \n".join(f"✅ {m}" for m in job["matched"]) or "–"))
-        missing_col.markdown("**Missing skills**  \n" + ("  \n".join(f"❌ {m}" for m in job["missing"]) or "–"))
+        matched_col.markdown(
+            "**Your matching skills**  \n"
+            + ("  \n".join(f"✅ {m}" for m in job["matched"]) or "–")
+        )
+        missing_col.markdown(
+            "**Missing skills**  \n"
+            + ("  \n".join(f"❌ {m}" for m in job["missing"]) or "–")
+        )
     with st.container(height=380, border=True):
-        st.markdown((job.get("description") or "No description available.").replace("\n", "  \n"))
-    st.link_button("Apply on Platsbanken", job["url"], type="primary", icon=":material/open_in_new:", width="stretch")
+        st.markdown(
+            (job.get("description") or "No description available.").replace(
+                "\n", "  \n"
+            )
+        )
+    st.link_button(
+        "Apply on Platsbanken",
+        job["url"],
+        type="primary",
+        icon=":material/open_in_new:",
+        width="stretch",
+    )
 
 
 def _top_job_card(job: dict) -> None:
@@ -462,9 +579,16 @@ def _top_job_card(job: dict) -> None:
             f"{html.escape(place_of(job))}</div>{_bar(job['score'])}{skills}"
         )
         with st.container(horizontal=True, horizontal_alignment="right"):
-            if st.button("Description", key=f"desc_{job['id']}", icon=":material/description:"):
+            if st.button(
+                "Description", key=f"desc_{job['id']}", icon=":material/description:"
+            ):
                 _show_description(job)
-            st.link_button("Apply on Platsbanken", job["url"], type="primary", icon=":material/open_in_new:")
+            st.link_button(
+                "Apply on Platsbanken",
+                job["url"],
+                type="primary",
+                icon=":material/open_in_new:",
+            )
 
 
 def _job_card(job: dict) -> None:
@@ -478,7 +602,9 @@ def _job_card(job: dict) -> None:
         with st.container(horizontal=True):
             if st.button("Description", key=f"desc_{job['id']}", width="stretch"):
                 _show_description(job)
-            st.link_button("Apply", job["url"], icon=":material/open_in_new:", width="stretch")
+            st.link_button(
+                "Apply", job["url"], icon=":material/open_in_new:", width="stretch"
+            )
 
 
 def _grid(items: list[dict], card) -> None:
@@ -508,7 +634,9 @@ def _load_more(chat: dict, shown: int, size: int, left: int, key: str) -> None:
             f"Load {min(size, left)} more ({left} left)",
             icon=":material/expand_more:",
             # shown is always a whole number of loads, so the new load is batch shown // size
-            on_click=lambda: chat.update(shown=shown + size, scroll=f"more_{shown // size}"),
+            on_click=lambda: chat.update(
+                shown=shown + size, scroll=f"more_{shown // size}"
+            ),
             key=key,
         )
 
@@ -542,7 +670,9 @@ def _job_results(chat: dict) -> None:
     compare(jobs[: 1 + size])
     _top_job_card(jobs[0])
     if len(jobs) > 1:
-        st.html(f"<div class='mm-section'>More matches <span class='mm-pill'>{len(result.jobs) - 1}</span></div>")
+        st.html(
+            f"<div class='mm-section'>More matches <span class='mm-pill'>{len(result.jobs) - 1}</span></div>"
+        )
         _loaded_batches(jobs[1:], size, _job_card, "jobs", prepare=compare)
     left = len(result.jobs) - len(jobs)
     if left:
@@ -552,7 +682,9 @@ def _job_results(chat: dict) -> None:
 def find_jobs_page() -> None:
     st.html(SEARCH_CSS)
     # Re-assign the filter keys so they survive visits to other pages, where the widgets aren't drawn
-    for key, default in (FILTER_DEFAULTS | {"min_score": get_settings().min_similarity}).items():
+    for key, default in (
+        FILTER_DEFAULTS | {"min_score": get_settings().min_similarity}
+    ).items():
         st.session_state[key] = st.session_state.get(key, default)
     chat = st.session_state.setdefault("jobs_chat", {})
     _jobs_chat(chat)
@@ -585,10 +717,18 @@ def _jobs_chat(chat: dict) -> None:
                 return
             chat["scroll"] = "review"
         confirmed = "profile" in chat
-        with st.container(key="anchor_review"), st.chat_message("assistant", avatar=AVATAR):
+        with (
+            st.container(key="anchor_review"),
+            st.chat_message("assistant", avatar=AVATAR),
+        ):
             if not confirmed:
-                st.markdown("Here's what I read from your CV. Correct anything that's wrong before I search Platsbanken.")
-            with st.expander("Your details" if confirmed else "Check your details", expanded=not confirmed):
+                st.markdown(
+                    "Here's what I read from your CV. Correct anything that's wrong before I search Platsbanken."
+                )
+            with st.expander(
+                "Your details" if confirmed else "Check your details",
+                expanded=not confirmed,
+            ):
                 reviewed = _review_cv(chat["cv"])
         if reviewed:
             cv, add_to_pool, store_pdf = reviewed
@@ -639,14 +779,20 @@ def _fit(candidate: dict) -> str:
 @st.dialog("Full assessment", width="large")
 def _show_assessment(candidate: dict, index: int) -> None:
     st.subheader(_candidate_label(index))
-    st.caption(f"AI fit {candidate.get('ai_score', '–')}/100 · similarity {candidate['score']:.2f} · {_category(candidate)}")
+    st.caption(
+        f"AI fit {candidate.get('ai_score', '–')}/100 · similarity {candidate['score']:.2f} · {_category(candidate)}"
+    )
     if candidate.get("ai_summary"):
         st.markdown(candidate["ai_summary"])
     meets_col, missing_col = st.columns(2)
     if candidate.get("matched"):
-        meets_col.markdown("**Meets**  \n" + "  \n".join(f"✅ {m}" for m in candidate["matched"]))
+        meets_col.markdown(
+            "**Meets**  \n" + "  \n".join(f"✅ {m}" for m in candidate["matched"])
+        )
     if candidate.get("missing"):
-        missing_col.markdown("**Missing**  \n" + "  \n".join(f"❌ {m}" for m in candidate["missing"]))
+        missing_col.markdown(
+            "**Missing**  \n" + "  \n".join(f"❌ {m}" for m in candidate["missing"])
+        )
     st.caption("The AI suggests; you decide.")
 
 
@@ -664,14 +810,18 @@ def _show_candidate_cv(candidate: dict, index: int) -> None:
         if candidate.get("experience"):
             st.markdown("**Experience**")
             for job in candidate["experience"]:
-                meta = " · ".join(p for p in (job.get("company"), job.get("period")) if p)
+                meta = " · ".join(
+                    p for p in (job.get("company"), job.get("period")) if p
+                )
                 st.markdown(f"- **{job['title']}**" + (f" — {meta}" if meta else ""))
                 if job.get("description"):
                     st.caption(job["description"])
         if candidate.get("education"):
             st.markdown("**Education**")
             for edu in candidate["education"]:
-                meta = " · ".join(p for p in (edu.get("school"), edu.get("period")) if p)
+                meta = " · ".join(
+                    p for p in (edu.get("school"), edu.get("period")) if p
+                )
                 st.markdown(f"- {edu['degree']}" + (f" — {meta}" if meta else ""))
         for label, field in [("Skills", "skills"), ("Languages", "languages")]:
             if candidate.get(field):
@@ -694,7 +844,11 @@ def _role(candidate: dict) -> str:
 
 def _picked(candidates: list[dict]) -> list[int]:
     """Ranks of the candidates ticked for comparison (M3-7), best first."""
-    return [rank for rank, cv in enumerate(candidates) if st.session_state.get(f"pick_{cv['id']}")]
+    return [
+        rank
+        for rank, cv in enumerate(candidates)
+        if st.session_state.get(f"pick_{cv['id']}")
+    ]
 
 
 def _compare_toggle(candidate: dict) -> None:
@@ -706,9 +860,13 @@ def _compare_toggle(candidate: dict) -> None:
 
 @st.dialog("Invite candidate to interview?", icon=":material/send:")
 def _invite_dialog(candidate: dict, index: int) -> None:
-    st.markdown(f"You are about to select **{_candidate_label(index)}** for the interview stage.")
+    st.markdown(
+        f"You are about to select **{_candidate_label(index)}** for the interview stage."
+    )
     st.markdown(":material/contact_mail: **You'll see their contact details**")
-    st.caption("Their name and email appear on the card, and their original CV if they chose to share it.")
+    st.caption(
+        "Their name and email appear on the card, and their original CV if they chose to share it."
+    )
     st.markdown(":material/schedule: **What happens next**")
     st.caption(
         "You contact the candidate yourself to arrange the interview. "
@@ -717,9 +875,13 @@ def _invite_dialog(candidate: dict, index: int) -> None:
     with st.container(horizontal=True):
         if st.button("Cancel", width="stretch"):
             st.rerun()
-        if st.button("Confirm invite", type="primary", icon=":material/send:", width="stretch"):
+        if st.button(
+            "Confirm invite", type="primary", icon=":material/send:", width="stretch"
+        ):
             # Name, email and pdf live only here, never in the candidate dicts that go to the AI agent
-            st.session_state.setdefault("invited", {})[candidate["id"]] = accepted_contact(candidate["id"])
+            st.session_state.setdefault("invited", {})[candidate["id"]] = (
+                accepted_contact(candidate["id"])
+            )
             st.rerun()
 
 
@@ -733,12 +895,19 @@ def _contact_block(cv_id: str, where: str) -> None:
         st.html(
             "<div class='mm-contact'><div class='mm-contact-head'>✓ Invited to interview</div>"
             f"<div class='mm-contact-name'>{html.escape(contact.get('name') or 'No name given')}</div>"
-            + (f"<a href='mailto:{html.escape(email, quote=True)}'>{html.escape(email)}</a>" if email else "No email given")
+            + (
+                f"<a href='mailto:{html.escape(email, quote=True)}'>{html.escape(email)}</a>"
+                if email
+                else "No email given"
+            )
             + "</div>"
         )
         if contact.get("pdf"):
             st.link_button(
-                "Original CV", cv_pdf_url(contact["pdf"]), key=f"pdf_{where}_{cv_id}", icon=":material/picture_as_pdf:"
+                "Original CV",
+                cv_pdf_url(contact["pdf"]),
+                key=f"pdf_{where}_{cv_id}",
+                icon=":material/picture_as_pdf:",
             )
         else:
             st.caption("The candidate did not share their original CV.")
@@ -766,8 +935,11 @@ def _requirements(candidate: dict, pills: bool = False) -> str:
         f"<div class='mm-req ok'>✓ {_count(len(matched), 'requirement')} met</div>"
         f"{_bar(len(matched) / max(len(matched) + len(missing), 1))}"
         + (f"<div class='mm-pills'>{_pills(matched, 'ok')}</div>" if pills else "")
-        + (f"<div class='mm-req miss'>! {_count(len(missing), 'requirement')} missing</div>" if missing
-           else "<div class='mm-req none'>No requirements missing</div>")
+        + (
+            f"<div class='mm-req miss'>! {_count(len(missing), 'requirement')} missing</div>"
+            if missing
+            else "<div class='mm-req none'>No requirements missing</div>"
+        )
         + (f"<div class='mm-pills'>{_pills(missing, 'miss')}</div>" if pills else "")
     )
 
@@ -779,8 +951,11 @@ def _why(candidate: dict, index: int) -> None:
             f"<p>{html.escape(candidate.get('ai_summary') or 'Not assessed by the AI.')}</p>"
         )
         if st.button(
-            "View full assessment", key=f"assess_{candidate['id']}", type="tertiary",
-            icon=":material/arrow_forward:", icon_position="right",
+            "View full assessment",
+            key=f"assess_{candidate['id']}",
+            type="tertiary",
+            icon=":material/arrow_forward:",
+            icon_position="right",
         ):
             _show_assessment(candidate, index)
 
@@ -788,9 +963,15 @@ def _why(candidate: dict, index: int) -> None:
 def _card_actions(candidate: dict, index: int) -> None:
     """Reviewing (compare, CV) above the one decision (invite), at the bottom of every card."""
     with st.container(key=f"actions_{candidate['id']}"):
-        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+        with st.container(
+            horizontal=True,
+            horizontal_alignment="distribute",
+            vertical_alignment="center",
+        ):
             _compare_toggle(candidate)
-            if st.button("View CV", key=f"cv_{candidate['id']}", icon=":material/description:"):
+            if st.button(
+                "View CV", key=f"cv_{candidate['id']}", icon=":material/description:"
+            ):
                 _show_candidate_cv(candidate, index)
         if candidate["id"] in st.session_state.get("invited", {}):
             _contact_block(candidate["id"], "card")
@@ -801,8 +982,11 @@ def _card_actions(candidate: dict, index: int) -> None:
                     "<div class='mm-invite-text'>Shows their name and email so you can contact them.</div>"
                 )
                 if st.button(
-                    "Invite to interview", key=f"invbtn_{candidate['id']}", type="primary",
-                    icon=":material/send:", width="stretch",
+                    "Invite to interview",
+                    key=f"invbtn_{candidate['id']}",
+                    type="primary",
+                    icon=":material/send:",
+                    width="stretch",
                 ):
                     _invite_dialog(candidate, index)
 
@@ -811,7 +995,9 @@ def _top_candidate_card(item: tuple[int, dict]) -> None:
     index, candidate = item
     with st.container(key=f"topcard_{candidate['id']}"):
         st.html(
-            _card_head(candidate, index, badge="<span class='mm-badge'>★ Top candidate</span>")
+            _card_head(
+                candidate, index, badge="<span class='mm-badge'>★ Top candidate</span>"
+            )
             + _requirements(candidate, pills=True)
         )
         _why(candidate, index)
@@ -826,28 +1012,51 @@ def _candidate_card(item: tuple[int, dict]) -> None:
         _card_actions(candidate, index)
 
 
-RATING_ICONS = {"strong": "✅ Strong", "partial": "🟡 Partial", "not shown": "❌ Not shown"}
+RATING_ICONS = {
+    "strong": "✅ Strong",
+    "partial": "🟡 Partial",
+    "not shown": "❌ Not shown",
+}
 
 
 def _show_comparison(comparison: Comparison, label_a: str, label_b: str) -> None:
     winner = {"A": label_a, "B": label_b}.get(comparison.verdict)
     if winner:
-        st.success(f"**{winner} is likely the better match for this job.**", icon=":material/balance:")
+        st.success(
+            f"**{winner} is likely the better match for this job.**",
+            icon=":material/balance:",
+        )
     else:
-        st.info("**Too close to call.** Compare the evidence below.", icon=":material/balance:")
-    st.markdown(comparison.reason.replace("Candidate A", label_a).replace("Candidate B", label_b))
+        st.info(
+            "**Too close to call.** Compare the evidence below.",
+            icon=":material/balance:",
+        )
+    st.markdown(
+        comparison.reason.replace("Candidate A", label_a).replace(
+            "Candidate B", label_b
+        )
+    )
     st.dataframe(
         [
-            {"Requirement": check.requirement, label_a: RATING_ICONS[check.a], label_b: RATING_ICONS[check.b]}
+            {
+                "Requirement": check.requirement,
+                label_a: RATING_ICONS[check.a],
+                label_b: RATING_ICONS[check.b],
+            }
             for check in comparison.requirements
         ],
         hide_index=True,
         width="stretch",
     )
     ask_a_col, ask_b_col = st.columns(2)
-    for col, label, questions in [(ask_a_col, label_a, comparison.ask_a), (ask_b_col, label_b, comparison.ask_b)]:
+    for col, label, questions in [
+        (ask_a_col, label_a, comparison.ask_a),
+        (ask_b_col, label_b, comparison.ask_b),
+    ]:
         if questions:
-            col.markdown(f"**Ask {label}**  \n" + "  \n".join(f"• {q}" for q in questions))
+            col.markdown(
+                f"**Ask {label}**  \n" + "  \n".join(f"• {q}" for q in questions)
+            )
     st.caption(
         "The AI read the two CVs in both orders and only names a winner when both readings agree. "
         "“Not shown” means the CV does not mention it. The AI suggests; you decide."
@@ -860,7 +1069,11 @@ def _comparison_dialog(chat: dict, ad_text: str, a: int, b: int) -> None:
     if chat.get("comparison", ())[:2] != (a, b):
         candidates = chat["candidates"]
         with st.spinner("Comparing the two CVs against your ad…"):
-            chat["comparison"] = (a, b, compare_candidates(ad_text, candidates[a], candidates[b]))
+            chat["comparison"] = (
+                a,
+                b,
+                compare_candidates(ad_text, candidates[a], candidates[b]),
+            )
     _show_comparison(chat["comparison"][2], _candidate_label(a), _candidate_label(b))
 
 
@@ -869,21 +1082,46 @@ CANDIDATE_FILTER_DEFAULTS = {"cand_category": ALL_CATEGORIES, "cand_min_fit": 0}
 
 
 def _candidates_bottom_bar(candidates: list[dict] | None) -> tuple:
-    """The filters, the Compare button once two cards are ticked, and the input; returns (prompt, compare clicked)."""
+    """The input, then the filters and the Compare button once two cards are ticked; returns (prompt, compare clicked)."""
     compare = False
     with st.bottom:
-        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+        prompt = st.chat_input(
+            "Paste the job ad or requirements, or attach it as a PDF",
+            accept_file=True,
+            file_type=["pdf"],
+            key="candidates_input",
+        )
+        with st.container(
+            horizontal=True,
+            vertical_alignment="center",
+            gap="small",
+            key="bottom_filters",
+        ):
             with st.popover("Filters", icon=":material/tune:"):
                 counts = Counter(cv.get("category") for cv in candidates or [])
                 st.selectbox(
                     "Category",
                     [ALL_CATEGORIES, *CATEGORIES],
-                    format_func=lambda c: f"{c} ({counts[c]})" if candidates and c != ALL_CATEGORIES else c,
+                    format_func=lambda c: (
+                        f"{c} ({counts[c]})"
+                        if candidates and c != ALL_CATEGORIES
+                        else c
+                    ),
                     help="Job family the AI assigned from each candidate's experience.",
                     key="cand_category",
                 )
-                st.slider("Minimum AI fit", 0, 100, step=5, key="cand_min_fit", help="Good ≥ 50 · Strong ≥ 75")
-            chips = [st.session_state.cand_category, f"Min AI fit {st.session_state.cand_min_fit}"]
+                st.slider(
+                    "Minimum AI fit",
+                    0,
+                    100,
+                    step=5,
+                    key="cand_min_fit",
+                    help="Good ≥ 50 · Strong ≥ 75",
+                )
+            chips = [
+                st.session_state.cand_category,
+                f"Min AI fit {st.session_state.cand_min_fit}",
+            ]
             st.html(f"<div class='mm-chips'>{_pills(chips)}</div>")
             picked = _picked(candidates or [])
             if picked:
@@ -892,15 +1130,10 @@ def _candidates_bottom_bar(candidates: list[dict] | None) -> tuple:
                     type="primary",
                     icon=":material/balance:",
                     disabled=len(picked) < 2,
-                    help=" and ".join(_candidate_label(i) for i in picked) + ("" if len(picked) == 2 else " · tick one more"),
+                    help=" and ".join(_candidate_label(i) for i in picked)
+                    + ("" if len(picked) == 2 else " · tick one more"),
                     key="compare",
                 )
-        prompt = st.chat_input(
-            "Paste the job ad or requirements, or attach it as a PDF",
-            accept_file=True,
-            file_type=["pdf"],
-            key="candidates_input",
-        )
     return prompt, compare
 
 
@@ -931,7 +1164,11 @@ def _candidates_chat(chat: dict) -> None:
             "Paste your job ad, and I'll find matching candidates from our anonymous pool.",
             "Candidates who chose to join the pool are ranked by how well their skills and experience fit your "
             "requirements. You see what they can do, not who they are.",
-            ["Data engineer with Python, SQL and Azure", "Sjuksköterska till akutmottagning", "Lagerarbetare med truckkort"],
+            [
+                "Data engineer with Python, SQL and Azure",
+                "Sjuksköterska till akutmottagning",
+                "Lagerarbetare med truckkort",
+            ],
             key="candidates_suggestion",
         )
         if not choice:
@@ -943,46 +1180,70 @@ def _candidates_chat(chat: dict) -> None:
     # Job ads hold no candidate data, so the text goes straight to Azure
     ad_text = "\n\n".join(t for t in (query["pdf_text"], query["text"]) if t)
     if not ad_text:
-        _robot_says("I couldn't read any text from that PDF. Try pasting the ad as text instead.")
+        _robot_says(
+            "I couldn't read any text from that PDF. Try pasting the ad as text instead."
+        )
         return
     if "candidates" not in chat:
         with st.chat_message("assistant", avatar=AVATAR):
-            with st.status(":shimmer[Searching the candidate pool]", type="step") as step:
+            with st.status(
+                ":shimmer[Searching the candidate pool]", type="step"
+            ) as step:
                 candidates = match_candidates(ad_text, top_k=MAX_CANDIDATES)
-                step.update(label=f"Found {len(candidates)} candidates", state="complete")
+                step.update(
+                    label=f"Found {len(candidates)} candidates", state="complete"
+                )
             if candidates:
-                with st.status(f":shimmer[Reading the top {len(candidates)} CVs against your ad]", type="step") as step:
+                with st.status(
+                    f":shimmer[Reading the top {len(candidates)} CVs against your ad]",
+                    type="step",
+                ) as step:
                     candidates = assess_candidates(ad_text, candidates)
-                    step.update(label="Scored every CV against your requirements", state="complete")
+                    step.update(
+                        label="Scored every CV against your requirements",
+                        state="complete",
+                    )
         chat["candidates"] = candidates
         chat["scroll"] = "results"
         st.rerun()
 
     candidates = chat["candidates"]
     if not candidates:
-        _robot_says("**No candidates matched.** Try describing the role in more detail.")
+        _robot_says(
+            "**No candidates matched.** Try describing the role in more detail."
+        )
         return
     category = st.session_state.cand_category
     # Filters run on the loaded top 50 and keep each candidate's rank, so labels stay the same
     filtered = filter_candidates(
-        candidates, None if category == ALL_CATEGORIES else category, st.session_state.cand_min_fit
+        candidates,
+        None if category == ALL_CATEGORIES else category,
+        st.session_state.cand_min_fit,
     )
     shown = chat.get("shown", DEFAULT_PAGE_SIZE)
     with st.container(key="anchor_results"):
         _robot_says(
             f"I compared your ad with candidates who joined the pool and ranked the best **{len(candidates)}**. "
-            + (f"**{len(filtered)}** of them match your filters. " if len(filtered) < len(candidates) else "")
+            + (
+                f"**{len(filtered)}** of them match your filters. "
+                if len(filtered) < len(candidates)
+                else ""
+            )
             + "Names and contact details stay hidden until you invite a candidate to an interview."
         )
     if compare:
         _comparison_dialog(chat, ad_text, *_picked(candidates))
     if not filtered:
-        _robot_says("**No candidates match these filters.** Try another category or a lower minimum AI fit.")
+        _robot_says(
+            "**No candidates match these filters.** Try another category or a lower minimum AI fit."
+        )
         return
     _top_candidate_card(filtered[0])
     visible = filtered[1 : 1 + shown]
     if visible:
-        st.html(f"<div class='mm-section'>More candidates <span class='mm-pill'>{len(filtered) - 1}</span></div>")
+        st.html(
+            f"<div class='mm-section'>More candidates <span class='mm-pill'>{len(filtered) - 1}</span></div>"
+        )
         _loaded_batches(visible, DEFAULT_PAGE_SIZE, _candidate_card, "candidates")
     left = len(filtered) - 1 - len(visible)
     if left:
