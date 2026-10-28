@@ -15,3 +15,6 @@ buttonRadius = "0.5rem"
 
 [client]
 toolbarMode = "minimal"  # hides the developer "Deploy" button
+
+[browser]
+gatherUsageStats = false  # Streamlit's usage analytics would be non-essential tracking (see the privacy notice)
