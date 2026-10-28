@@ -10,7 +10,7 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 from insights import insights_page  # noqa: E402
-from landing import landing_page, nav_bar  # noqa: E402
+from landing import landing_page, nav_bar, privacy_notice  # noqa: E402
 from search import find_candidates_page, find_jobs_page  # noqa: E402
 
 APP_CSS = """
@@ -58,4 +58,5 @@ home_page = st.Page(
 )
 page = st.navigation([home_page, jobs_page, candidates_page, insights], position="hidden")
 nav_bar(home_page, jobs_page, candidates_page, insights, page)
+privacy_notice(home_page)
 page.run()

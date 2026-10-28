@@ -121,6 +121,9 @@ FAQ = [
      "Strong, Good and Weak match are bands of that similarity, so related experience counts even when the words differ."),
     ("Why are candidates anonymous?",
      "So the first look is about skills and experience. Employers see who you are once they decide to take you further."),
+    ("Do you use cookies?",
+     "Only the ones the app needs to work: a security token for your connection and one that remembers you've "
+     "closed the privacy notice. No analytics, tracking or ads."),
     ("Which languages work?",
      "CVs and ads in Swedish or English. The details we extract from your CV are shown in English."),
 ]
@@ -171,6 +174,50 @@ def nav_bar(
                 st.page_link(find_candidates, label="Find candidates", icon=":material/group:")
             with st.container(key="nav_jobs", width="content"):
                 st.page_link(find_jobs, label="Find jobs", icon=":material/work:")
+
+
+NOTICE_COOKIE = "mm_privacy_notice"
+NOTICE_CSS = """
+<style>
+/* A notification card fixed to the bottom-right corner, outside the page flow */
+[data-testid="stLayoutWrapper"]:has(> .st-key-privacy_notice) { display:contents; }
+.st-key-privacy_notice { position:fixed; right:1.25rem; bottom:1.25rem; z-index:1000; width:min(360px, calc(100vw - 2rem));
+  padding:1rem 1.1rem; border-radius:16px; background:#0f1f38; border:1px solid #2d476b;
+  box-shadow:0 18px 44px rgba(0, 0, 0, .55); gap:.55rem; }
+@media (max-width: 760px) { .st-key-privacy_notice { right:1rem; bottom:1rem; } }
+.mm-notice { color:#aab9d2; font-size:.86rem; line-height:1.5; }
+</style>
+"""
+
+
+def _dismiss_notice() -> None:
+    st.session_state.notice_dismissed = True
+    st.session_state.notice_save_cookie = True
+
+
+def privacy_notice(home: st.Page) -> None:
+    """Privacy and cookie notice in the bottom-right corner of every page until it is closed.
+
+    We only use cookies the app needs (Streamlit's XSRF token and this one), so it informs rather than asks
+    for consent. Closing it is remembered for a year in a first-party cookie.
+    """
+    if st.session_state.pop("notice_save_cookie", False):
+        st.html(
+            f"<script>document.cookie = '{NOTICE_COOKIE}=closed; max-age=31536000; path=/; SameSite=Lax';</script>",
+            unsafe_allow_javascript=True,
+        )
+    if st.session_state.get("notice_dismissed") or st.context.cookies.get(NOTICE_COOKIE):
+        return
+    st.html(NOTICE_CSS)
+    with st.container(key="privacy_notice"):
+        st.markdown(":violet[:material/cookie:] **Cookies and your privacy**")
+        st.html(
+            "<div class='mm-notice'>We only use the cookies the site needs to work. Nothing for analytics, "
+            "tracking or ads. Your CV is used only to find matches and is stored only if you opt in.</div>"
+        )
+        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
+            st.page_link(home, label="Privacy details", query_params={"section": "privacy"})
+            st.button("Got it", type="primary", on_click=_dismiss_notice, key="notice_ok")
 
 
 def landing_page(find_jobs: st.Page, find_candidates: st.Page) -> None:
